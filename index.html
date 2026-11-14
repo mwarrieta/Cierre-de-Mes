@@ -63,6 +63,10 @@
     <div class="estado">
       <span id="chip-conexion" class="chip">···</span>
       <button class="icono" id="btn-sync" title="Sincronizar" aria-label="Sincronizar">⟳</button>
+      <button class="icono" id="btn-sugerencia" type="button" title="Contar una falla o una idea" aria-label="Contar una falla o una idea">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-4.6A8 8 0 0 1 13 4a8 8 0 0 1 8 8z"/><path d="M9 10.5h8"/><path d="M9 14h5"/></svg>
+        <span class="punto-nuevo" hidden></span>
+      </button>
       <button class="icono btn-alternar-tema" id="btn-tema" title="Elegir tema de colores" aria-label="Elegir tema">
         <svg class="icono-paleta" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"></path></svg>
       </button>
@@ -125,6 +129,7 @@
     <hr>
     <div class="menu-pie">
       <span id="menu-usuario"></span>
+      <span id="menu-version" class="menu-beta"></span>
       <button data-vista="dispositivo" class="link">Este dispositivo</button>
       <button id="btn-clave" class="link">Cambiar mi contraseña</button>
       <button id="btn-salir" class="link">Cerrar sesión</button>

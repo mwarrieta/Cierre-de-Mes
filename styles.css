@@ -917,13 +917,14 @@ button.pill:hover{filter:brightness(.95);text-decoration:underline}
 .kpi.ok .v{color:var(--ok)}
 .celda-cons.falta.pend{color:var(--warn);font-weight:700}
 
-/* ---- leyenda beta: bloque amarillo al pie de cada vista; abre el formulario ---- */
-.aviso-beta{display:block;width:100%;margin:24px 0 12px;padding:10px 12px;border-radius:var(--radio);
-  font:inherit;font-size:12.5px;line-height:1.35;font-weight:600;cursor:pointer;
-  color:var(--warn);background:var(--warn-bg);border:1px solid var(--warn);text-align:center}
-.aviso-beta:hover{filter:brightness(.97)}
-.aviso-beta:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
-@media print{.aviso-beta{display:none}}
+/* ---- contar una falla o una idea: ícono de la barra superior ----
+   Reemplaza a la leyenda amarilla que iba al pie de cada vista. El punto solo
+   está hasta el primer uso: después el ícono se sostiene solo. */
+.icono .punto-nuevo{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;
+  background:var(--acento);box-shadow:0 0 0 2px var(--surface)}
+.icono .punto-nuevo[hidden]{display:none}
+#btn-sugerencia{position:relative}
+.menu-beta{font-size:12px;opacity:.75}
 
 /* ---- Auditoría en construcción (no admin) ---- */
 [data-vista="auditoria"].en-construccion{color:var(--ink-3)!important;opacity:.6;font-style:italic}
@@ -1190,7 +1191,6 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 :root[data-modo="clean"] .ficha-resultado.bad{border-left-color:var(--bad)}
 :root[data-modo="clean"] .kpi-btn.sel{background:var(--surface);box-shadow:inset 0 0 0 1px var(--ink)}
 :root[data-modo="clean"] .seg-op.sel{background:var(--ink);color:#fff}
-:root[data-modo="clean"] .aviso-beta{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
 
 /* Selector de tema */
 .tema-lista{display:grid;gap:10px}

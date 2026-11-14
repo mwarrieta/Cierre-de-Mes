@@ -342,6 +342,15 @@ async function arrancar() {
   $('#vista-login').classList.remove('activa');
   $('#app').hidden = false;
   $('#menu-usuario').textContent = `${perfil.nombre} · ${perfil.rol}`;
+  // La condición de beta la decía la leyenda del pie; ahora vive acá, una sola vez.
+  const pieVer = $('#menu-version');
+  if (pieVer) pieVer.textContent = `Versión ${C.VERSION || '—'} · beta`;
+  // Punto en el ícono de sugerencias hasta que se use por primera vez.
+  const puntoSug = $('#btn-sugerencia .punto-nuevo');
+  if (puntoSug && !vioSugerencia()) {
+    puntoSug.hidden = false;
+    setTimeout(() => { if (!vioSugerencia()) toast('¿Algo falla o se puede mejorar? El globo de arriba a la derecha es para contarlo'); }, 1200);
+  }
 
   // Viene del enlace "recuperar contraseña": ya hay sesión, falta la clave nueva.
   if (window.__recuperacion) {
@@ -603,6 +612,20 @@ function elegirTema() {
 const metaTheme = $('meta[name="theme-color"]');
 if (metaTheme) metaTheme.setAttribute('content', TEMAS[temaActual()].meta);
 
+/* ---- contar una falla o una idea ----
+   Antes esto era una leyenda amarilla al pie de CADA vista: se leía como un
+   error de la pantalla y empujaba el contenido hacia abajo en el teléfono.
+   Ahora vive donde ya se buscan las acciones de la app (barra superior, junto
+   a sincronizar y tema). El punto sobre el ícono aparece una sola vez, para
+   que quien ya usaba la leyenda encuentre el camino nuevo. */
+const CLAVE_VIO_SUG = 'cierre_mes_vio_sugerencia';
+const vioSugerencia = () => { try { return localStorage.getItem(CLAVE_VIO_SUG) === '1'; } catch { return true; } };
+const marcarVioSugerencia = () => {
+  try { localStorage.setItem(CLAVE_VIO_SUG, '1'); } catch { /* modo privado */ }
+  const p = $('#btn-sugerencia .punto-nuevo'); if (p) p.hidden = true;
+};
+$('#btn-sugerencia')?.addEventListener('click', () => { marcarVioSugerencia(); formSugerencia(); });
+
 $('#btn-tema')?.addEventListener('click', elegirTema);
 $('#btn-tema-login')?.addEventListener('click', elegirTema);
 
@@ -799,10 +822,6 @@ const miniaturaFoto = (galeria, i, clase = '') => el('button', {
   onclick: () => abrirVisorFoto(galeria, i)
 }, [el('img', { class: clase, src: galeria[i].url, alt: 'Foto del medidor' })]);
 
-// Leyenda amarilla al pie de cada vista: abre el formulario para contar una falla o una idea.
-const avisoBeta = () => el('button', { type: 'button', class: 'aviso-beta',
-  text: 'Versión beta · ¿Algo falla o se puede mejorar? Cuéntanos', onclick: () => formSugerencia() });
-
 function render() {
   marcarNav();
   $('#titulo-vista').textContent = TITULOS[S.vista] || '';
@@ -817,7 +836,7 @@ function render() {
   const c = el('div');
   // Consumos usa todo el ancho de la pantalla: la tabla es lo principal.
   $('#contenido').classList.toggle('ancho', ['consumos', 'consumoscf', 'auditoria', 'respaldo', 'cierrecf', 'generadores', 'recargas', 'usuarios', 'sugerencias'].includes(S.vista));
-  $('#contenido').replaceChildren(c, avisoBeta());
+  $('#contenido').replaceChildren(c);
   ({
     inicio: vistaInicio,
     terreno: vistaTerreno, cierrecf: vistaCierreCF,
@@ -6620,7 +6639,7 @@ function armarHojas(filas, consumos, inventario, avisos, auditoria, recargas = [
    =================================================================== */
 /* ===================================================================
    SUGERENCIAS Y FALLAS
-   Cualquiera las envía desde la leyenda beta (pie de cada pantalla); solo el
+   Cualquiera las envía desde el ícono del globo (barra superior); solo el
    admin las lee. La sección viene preseleccionada con la pantalla de donde se tocó.
    =================================================================== */
 function formSugerencia() {
@@ -6666,7 +6685,7 @@ function formSugerencia() {
 
 /* ===================================================================
    ADMINISTRACIÓN · SUGERENCIAS (PC, pantalla completa)
-   Lo que el equipo cuenta desde el pie de cada pantalla. Filtros arriba,
+   Lo que el equipo cuenta desde el ícono del globo. Filtros arriba,
    cifras, y cada aviso como fila con su estado cambiable en un clic.
    =================================================================== */
 async function vistaSugerencias(c) {

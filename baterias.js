@@ -264,13 +264,13 @@ if (typeof window === 'undefined') {
 /* ===================================================================
    2 · ENLACE CON LA APP
    =================================================================== */
-let A, el, $, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num, sb, S, DB;
+let A, el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num, sb, S, DB;
 let acceso = { ver: false, editar: false, admin: false };
-const st = { sistemaId: null, sesionId: null };   // qué ficha está abierta
+const st = { sistemaId: null, sesionId: null, unidadId: null };   // qué ficha está abierta
 
 function enlazar() {
   A = window.APP;
-  ({ el, $, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num, sb, S, DB } = A);
+  ({ el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num, sb, S, DB } = A);
 }
 const q = t => sb.schema(ESQ).from(t);
 const rpc = (f, args) => sb.schema(ESQ).rpc(f, args);
@@ -642,11 +642,17 @@ function selectDe(opciones, valor, vacio) {
 }
 const numInput = (v, extra = {}) => el('input', { type: 'text', inputmode: 'decimal', value: v ?? '', ...extra });
 
-function editarSistema(sis, alGuardar) {
+async function editarSistema(sis, alGuardar) {
   const nuevo = !sis;
+  // Los TAG no se pueden repetir: el de un equipo nuevo se propone libre.
+  let usados = [];
+  if (nuevo) {
+    const { data } = await q('sistemas').select('tag');
+    usados = (data || []).map(x => x.tag);
+  }
   const sitios = Object.fromEntries((S.catalogo?.sitios || []).map(x => [x.id, x.nombre]));
   const f = {
-    tag: el('input', { value: sis?.tag || '', placeholder: 'Ej.: UPS-REP-01' }),
+    tag: el('input', { value: sis?.tag || '', placeholder: 'Ej.: UPS-001' }),
     nombre: el('input', { value: sis?.nombre || '', placeholder: 'Ej.: UPS Repetidora cerro' }),
     tipo: selectDe(TIPOS, sis?.tipo || 'ups'),
     sitio: selectDe(sitios, sis?.sitio_id ?? '', '— sin sitio —'),
@@ -660,7 +666,7 @@ function editarSistema(sis, alGuardar) {
     notas: el('textarea', { rows: 2, value: sis?.notas || '' })
   };
   const cuerpo = el('div', { class: 'bat-form' }, [
-    el('div', { class: 'bat-2col' }, [campo('TAG *', f.tag, 'Código corto y único. Las posiciones del banco lo usan: UPS-REP-01-B03'), campo('Nombre *', f.nombre)]),
+    el('div', { class: 'bat-2col' }, [campo('TAG *', f.tag, 'Código corto y único. Las posiciones del banco lo usan: UPS-001-B03'), campo('Nombre *', f.nombre)]),
     el('div', { class: 'bat-2col' }, [campo('Tipo', f.tipo), campo('Sitio', f.sitio)]),
     campo('Ubicación', f.ubicacion),
     el('div', { class: 'bat-3col' }, [campo('Marca', f.marca), campo('Modelo', f.modelo), campo('N° de serie', f.serie)]),
@@ -669,6 +675,21 @@ function editarSistema(sis, alGuardar) {
     el('div', { class: 'bat-2col' }, [campo('Criticidad', f.crit), campo('Medir cada (días)', f.frec, '90 días es lo habitual para baterías selladas en UPS')]),
     campo('Notas', f.notas)
   ]);
+
+  // El TAG se propone solo según el tipo, y se mantiene al día mientras nadie
+  // lo escriba a mano: dos equipos con el mismo TAG dejarían dos QR iguales.
+  if (nuevo) {
+    let aMano = false;
+    f.tag.value = sugerirTagSistema(f.tipo.value, usados);
+    f.tag.addEventListener('input', () => { aMano = true; });
+    f.tipo.addEventListener('change', () => { if (!aMano) f.tag.value = sugerirTagSistema(f.tipo.value, usados); });
+  }
+  f.tag.addEventListener('blur', () => {
+    const v = f.tag.value.trim().toUpperCase();
+    const choca = usados.some(x => String(x).toUpperCase() === v) && v !== String(sis?.tag || '').toUpperCase();
+    f.tag.classList.toggle('malo', choca);
+    if (choca) toast(`Ya existe un equipo con el TAG ${v}`, true);
+  });
 
   let fb = null;
   if (nuevo) { fb = formBanco(null); cuerpo.append(el('h3', { text: 'Banco de baterías', style: 'margin-top:22px' }), fb.nodo); }
@@ -905,13 +926,19 @@ function bloqueBanco(sis, b, sesiones, inst) {
     return [
       el('b', { text: String(p.orden) }), p.tag,
       b.n_paralelo > 1 ? `C${p.cadena} · ${p.lugar}` : String(p.lugar),
-      u ? (u.n_serie || el('span', { class: 'pill warn', text: 'sin serie' })) : el('span', { class: 'pill bad', text: 'vacía' }),
+      u ? el('button', { class: 'btn-bat', title: 'Ver la historia de esta batería', onclick: () => abrirUnidad(u.id) },
+            [el('b', { text: u.tag }), u.n_serie ? el('small', { text: u.n_serie }) : null])
+        : el('span', { class: 'pill bad', text: 'vacía' }),
       i ? `${fFecha(i.desde)} (${edadTxt(i.desde)})` : '—',
       f && Number.isFinite(f.r_mohm) ? `${nD(f.r_mohm, 2)} mΩ` : '—',
       f && Number.isFinite(f.vdc) ? `${nD(f.vdc, 2)} V` : '—',
       f ? el('span', { title: f.motivos.join('\n') }, [pill(f.estado)]) : '—',
       tend ? `${tend.mohmPorAño >= 0 ? '+' : ''}${nD(tend.mohmPorAño, 2)} mΩ/año` + (tend.cruceLimite ? ` · límite ~${fMes(tend.cruceLimite)}` : tend.yaCruzo ? ' · sobre el límite' : '') : '—',
-      acceso.editar ? el('button', { class: 'btn chico', text: 'Reemplazar', onclick: () => reemplazar(sis, b, p, i) }) : ''
+      acceso.editar ? el('div', { class: 'fila' }, [
+        el('button', { class: 'btn chico', text: 'Reemplazar', onclick: () => reemplazar(sis, b, p, i) }),
+        u ? el('button', { class: 'btn chico', title: 'Sacarla sin poner otra', text: 'Retirar',
+              onclick: () => retirarPosicion(p.id, u, () => abrirSistema(sis.id)) }) : null
+      ]) : ''
     ];
   });
 
@@ -952,30 +979,53 @@ function formUnidad(b, { conSerie = true } = {}) {
   };
 }
 
-function reemplazar(sis, b, p, inst) {
+async function reemplazar(sis, b, p, inst) {
   const fecha = el('input', { type: 'date', value: hoyISO() });
   const motivo = el('input', { placeholder: 'Ej.: resistencia +55 % sobre su base, hinchada…' });
+  const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'baja');
+  const origen = selectDe({ taller: 'Una batería que está en el taller', nueva: 'Una batería nueva, que cargo ahora' }, 'taller');
+  const selU = el('select');
   const fu = formUnidad(b);
+  const zonaOrigen = el('div');
+
+  const { data: dispo } = await q('v_unidades').select('*').eq('estado', 'taller').order('tag');
+  const hay = (dispo || []).length;
+  if (!hay) origen.value = 'nueva';
+  poner(selU, ...(dispo || []).map(u => el('option', { value: u.id,
+    text: `${u.tag}${u.n_serie ? ' · ' + u.n_serie : ''} — ${descUnidad(u) || 'sin datos'}${u.ubicacion ? ' · ' + u.ubicacion : ''}` })));
+  const pintarOrigen = () => poner(zonaOrigen, origen.value === 'taller'
+    ? el('div', {}, [campo('¿Cuál?', selU, hay === 1 ? '1 batería disponible en el taller' : `${hay} baterías disponibles en el taller`),
+        el('p', { class: 'ayuda', text: 'Si la batería todavía no está cargada, créala en Inventario → “Baterías que llegaron”.' })])
+    : fu.nodo);
+  origen.addEventListener('change', pintarOrigen); pintarOrigen();
+
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Registrar reemplazo', onclick: async () => {
+    if (origen.value === 'taller' && !selU.value) return toast('Elige la batería que entra', true);
     btn.disabled = true;
-    const r = await rpc('reemplazar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(), p_motivo: motivo.value.trim() || null, p_unidad: fu.leer() });
+    const r = await rpc('instalar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(),
+      p_motivo: motivo.value.trim() || null, p_destino: destino.value,
+      p_unidad: origen.value === 'taller' ? Number(selU.value) : null,
+      p_nueva: origen.value === 'nueva' ? fu.leer() : null });
     if (r.error) { btn.disabled = false; return toast('No se pudo registrar: ' + r.error.message, true); }
     cerrarModal(); toast('Reemplazo registrado'); abrirSistema(sis.id);
   } });
   modal(`Reemplazar posición ${p.orden} · ${p.tag}`, [
     inst ? el('div', { class: 'anterior' }, [
-      el('span', { html: `Sale<br><b>${esc(inst.unidad?.n_serie || 'sin serie')}</b>` }),
+      el('span', { html: `Sale<br><b>${esc(inst.unidad?.tag || inst.unidad?.n_serie || 'sin código')}</b>` }),
       el('span', { html: `instalada<br><b>${esc(fFecha(inst.desde))}</b>` }),
       el('span', { html: `en servicio<br><b>${esc(edadTxt(inst.desde))}</b>` })
     ]) : el('p', { class: 'banda warn', text: 'La posición está vacía: solo se instala la nueva.' }),
-    el('div', { class: 'bat-2col' }, [campo('Fecha del cambio', fecha), campo('Motivo del retiro', motivo)]),
-    el('h3', { text: 'Batería que entra', style: 'margin-top:14px' }), fu.nodo, btn
-  ]);
+    el('div', { class: 'bat-3col' }, [campo('Fecha del cambio', fecha), campo('Motivo del retiro', motivo),
+      inst ? campo('La que sale', destino) : null]),
+    el('h3', { text: 'Batería que entra', style: 'margin-top:14px' }),
+    campo('De dónde sale', origen), zonaOrigen, btn
+  ], { completo: true });
 }
 
 function reemplazarTodo(sis, b) {
   const fecha = el('input', { type: 'date', value: hoyISO() });
   const motivo = el('input', { value: 'Reemplazo del banco completo' });
+  const destino = selectDe({ baja: 'Se dan de baja', taller: 'Vuelven al taller' }, 'baja');
   const fu = formUnidad(b, { conSerie: false });
   const series = el('textarea', { rows: 6, placeholder: `Un número de serie por línea, en orden de posición (1 a ${banco.qty(b)}). Se puede dejar vacío.` });
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: `Reemplazar las ${banco.qty(b)} baterías`, onclick: async () => {
@@ -984,15 +1034,15 @@ function reemplazarTodo(sis, b) {
     btn.disabled = true;
     const base = fu.leer();
     for (const p of b.posiciones) {
-      const r = await rpc('reemplazar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(), p_motivo: motivo.value.trim() || null,
-        p_unidad: { ...base, n_serie: lista[p.orden - 1] || null } });
+      const r = await rpc('instalar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(), p_motivo: motivo.value.trim() || null,
+        p_destino: destino.value, p_nueva: { ...base, n_serie: lista[p.orden - 1] || null } });
       if (r.error) { btn.disabled = false; return toast(`Falló en la posición ${p.orden}: ${r.error.message}`, true); }
     }
     cerrarModal(); toast('Banco reemplazado'); abrirSistema(sis.id);
   } });
   modal(`Reemplazo completo · ${b.nombre}`, [
     el('p', { class: 'ayuda', text: 'Las mediciones anteriores se conservan amarradas a las baterías que salen. Las nuevas parten con su propia línea base en la primera medición.' }),
-    el('div', { class: 'bat-2col' }, [campo('Fecha del cambio', fecha), campo('Motivo', motivo)]),
+    el('div', { class: 'bat-3col' }, [campo('Fecha del cambio', fecha), campo('Motivo', motivo), campo('Las que salen', destino)]),
     el('h3', { text: 'Baterías que entran', style: 'margin-top:14px' }), fu.nodo,
     campo('Números de serie', series), btn
   ]);
@@ -1060,10 +1110,24 @@ async function vistaImportar(c) {
 
   const lista = el('div');
   const para = st.importarPara; st.importarPara = null;
+
+  // No siempre se puede descargar el CSV: a veces hay un informe en papel de
+  // hace dos años, o el tester no se dejó bajar. Esa puerta va acá al lado.
+  const selMan = selectDe(Object.fromEntries(sistemas.map(s => [s.id, `${s.tag} · ${s.nombre}`])), para || sistemas[0]?.id);
+  const sinCSV = el('details', { class: 'bat-sincsv' }, [
+    el('summary', { text: 'No tengo el CSV: quiero escribir las lecturas a mano' }),
+    el('p', { class: 'ayuda', text: 'Sirve para cargar mediciones viejas que solo existen en papel o en PDF, o cuando el tester no se dejó descargar. Se escribe la fecha en que se hizo la medición, no la de hoy, y el informe sale con esa fecha.' }),
+    el('div', { class: 'fila' }, [
+      campo('Equipo', selMan),
+      el('button', { class: 'btn primario', style: 'align-self:flex-end', text: 'Escribir la medición',
+        onclick: () => { const s = sistemas.find(x => String(x.id) === selMan.value); if (s) medicionManual(s); } })
+    ])
+  ]);
+
   poner(zona,
     el('p', { class: 'ayuda seccion', text: 'Cada archivo se asigna a un equipo y cada lectura a su posición en el banco. El CSV original se guarda sin cambios, con su huella SHA-256, como respaldo.' }),
     !sistemas.length ? el('p', { class: 'banda warn', html: 'Primero crea el equipo y su banco en <b>Baterías → Equipos</b>.' }) : null,
-    caja, entrada, lista);
+    caja, entrada, sistemas.length ? sinCSV : null, lista);
 
   async function recibir(archivos) {
     for (const file of archivos) {
@@ -1319,7 +1383,8 @@ function medicionManual(sis) {
     cerrarModal(); toast('Medición guardada'); abrirSesion(rs.data.id);
   } });
   modal(`Medición a mano · ${sis.tag}`, [
-    el('div', { class: 'bat-2col' }, [campo('Banco', selB), campo('Fecha y hora', fecha)]),
+    el('p', { class: 'ayuda', text: 'Para mediciones sin CSV: las de papel, las viejas o las de otro instrumento. Pon la fecha en que se hizo la medición, no la de hoy: los informes y las tendencias la usan tal cual.' }),
+    el('div', { class: 'bat-2col' }, [campo('Banco', selB), campo('Fecha y hora de la medición', fecha)]),
     el('div', { class: 'bat-3col' }, [campo('Condición *', cond), campo('Técnico', tecnico), campo('Voltaje del banco (V)', vbanco)]),
     zona, campo('Observaciones', obs), el('h3', { text: 'Fotos' }), fotos.nodo, btn
   ], { completo: true });
@@ -1617,17 +1682,17 @@ function informeEquipo(sis, sesiones, inst, eventos) {
       an ? el('p', { text: `Última medición ${fFechaHora(ult.fecha)} · ${CONDICIONES[ult.condicion]?.[0]} · estado ${ESTADO_TXT[an.resumen.estado]} · ${ses.length} mediciones registradas` }) : el('p', { text: 'Sin mediciones.' }),
       el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
       series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 220 }) : null,
-      tablaInf(['Pos.', 'TAG', 'Batería', 'Instalada', 'Antigüedad', ...ses.slice(-6).map(s => fFecha(s.fecha))],
+      tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad', ...ses.slice(-6).map(s => fFecha(s.fecha))],
         b.posiciones.map(p => {
           const i = actual.get(p.id);
-          return [String(p.orden), p.tag, i?.unidad?.n_serie || '—', i ? fFecha(i.desde) : '—', i ? edadTxt(i.desde) : '—',
+          return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—', i ? fFecha(i.desde) : '—', i ? edadTxt(i.desde) : '—',
             ...ses.slice(-6).map(s => { const l = (s.lecturas || []).find(x => x.posicion_id === p.id && !x.descartada); return l ? nD(l.r_mohm, 2) : '—'; })];
-        }), ses.slice(-6).map((_, i) => 5 + i)),
+        }), ses.slice(-6).map((_, i) => 6 + i)),
       el('p', { class: 'ayuda', text: 'Valores en mΩ; se muestran las últimas 6 mediciones.' })
     );
     const retiradas = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id));
-    if (retiradas.length) partes.push(el('h2', { text: 'Baterías retiradas' }), tablaInf(['Pos.', 'Batería', 'Instalada', 'Retirada', 'Duró', 'Motivo'],
-      retiradas.map(i => [String(b.posiciones.find(p => p.id === i.posicion_id)?.orden), i.unidad?.n_serie || '—', fFecha(i.desde), fFecha(i.hasta),
+    if (retiradas.length) partes.push(el('h2', { text: 'Baterías retiradas' }), tablaInf(['Pos.', 'Batería', 'N° de serie', 'Instalada', 'Retirada', 'Duró', 'Motivo'],
+      retiradas.map(i => [String(b.posiciones.find(p => p.id === i.posicion_id)?.orden), i.unidad?.tag || '—', i.unidad?.n_serie || '—', fFecha(i.desde), fFecha(i.hasta),
         duracionTxt(i.desde, i.hasta),
         i.motivo_retiro || '—'])));
   }
@@ -1702,21 +1767,6 @@ async function vistaInformes(c) {
     ]));
 }
 
-async function vistaEtiquetasBat(c) {
-  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando bancos…' })]);
-  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Una etiqueta QR por posición de batería. Se pegan una vez y sirven aunque cambies la batería: lo que cambia es la batería que está en esa posición.' }), zona);
-  let sistemas;
-  try { sistemas = await traerSistemas(); }
-  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
-  const filas = sistemas.filter(s => s.activo !== false).flatMap(s => s.bancos.map(b => [
-    el('b', { text: s.tag }), s.nombre, b.nombre, descripcionBanco(b), `${b.posiciones.length} posiciones`,
-    el('button', { class: 'btn chico', text: 'Imprimir etiquetas', onclick: () => etiquetasBanco(s, b) })
-  ]));
-  poner(zona, filas.length
-    ? tabla(['TAG', 'Equipo', 'Banco', 'Configuración', 'Posiciones', ''], filas, { etiquetas: true })
-    : el('p', { class: 'vacio', text: 'Todavía no hay bancos cargados.' }));
-}
-
 async function vistaAccesos(c) {
   if (!acceso.admin) { c.append(el('p', { class: 'error', text: 'Solo los administradores gestionan accesos.' })); return; }
   const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando…' })]);
@@ -1738,6 +1788,498 @@ async function vistaAccesos(c) {
     }), { etiquetas: true }));
 }
 
+
+/* ===================================================================
+   12b · LAS BATERÍAS COMO ACTIVO
+   Una batería no es una parte del UPS: es un objeto con vida propia que
+   entra al taller, se instala en una posición, se retira y se da de baja.
+   Por eso lleva su propio código (CM-B-…) pegado encima: ese código viaja
+   con ella. El número de posición, en cambio, se queda en el rack.
+   =================================================================== */
+const codigoUnidad = id => 'CM-B-' + id;
+const EST_UNI = { taller: ['En el taller', 'neutro'], instalada: ['Instalada', 'ok'], baja: ['De baja', 'bad'] };
+const pillUni = u => el('span', { class: 'pill ' + (EST_UNI[u.estado]?.[1] || 'neutro'), text: EST_UNI[u.estado]?.[0] || u.estado });
+
+async function traerUnidades() {
+  const out = []; const paso = 1000;
+  for (let i = 0; ; i += paso) {
+    const { data, error } = await q('v_unidades').select('*').order('tag').range(i, i + paso - 1);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < paso) break;
+  }
+  return out;
+}
+
+const descUnidad = u => [u.marca, u.modelo].filter(Boolean).join(' ') +
+  (u.ah ? ` · ${n1(u.ah)} Ah` : '') + (u.v_nominal ? ` · ${n1(u.v_nominal)} V` : '');
+
+/* ------------------------------------------------------- inventario */
+async function vistaUnidades(c) {
+  const cab = el('div', { class: 'fila entre seccion' }, [
+    el('p', { class: 'ayuda crece', text: 'Todas las baterías, estén donde estén: en el taller esperando, instaladas en un equipo o dadas de baja. Cada una lleva su código pegado encima y lo conserva toda su vida.' }),
+    acceso.editar ? el('button', { class: 'btn primario', text: '+ Baterías que llegaron', onclick: () => altaUnidades() }) : null,
+    el('button', { class: 'btn', text: 'Etiquetas QR', onclick: () => ir('bat_etiquetas') })
+  ]);
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando inventario…' })]);
+  c.append(cab, zona);
+
+  let unis;
+  try { unis = await traerUnidades(); }
+  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+
+  if (!unis.length) {
+    poner(zona, el('div', { class: 'vacio' }, [
+      el('p', { text: 'Todavía no hay baterías cargadas.' }),
+      el('p', { class: 'ayuda', text: 'Las baterías de un banco se crean solas al cargar el equipo. Acá se dan de alta las que llegan al taller y todavía no están instaladas.' }),
+      acceso.editar ? el('button', { class: 'btn primario', style: 'margin-top:14px', text: '+ Cargar baterías que llegaron', onclick: () => altaUnidades() }) : null
+    ]));
+    return;
+  }
+
+  const filtro = el('input', { type: 'search', placeholder: 'Buscar por código, serie, marca o equipo…' });
+  const selEst = selectDe(Object.fromEntries(Object.entries(EST_UNI).map(([k, v]) => [k, v[0]])), 'taller', 'Todos los estados');
+  selEst.value = '';
+  const lista = el('div');
+  const pintar = () => {
+    const f = (filtro.value || '').toLowerCase();
+    const vis = unis.filter(u => (!selEst.value || u.estado === selEst.value) &&
+      (!f || `${u.tag} ${u.n_serie || ''} ${u.marca || ''} ${u.modelo || ''} ${u.sistema_tag || ''} ${u.sistema_nombre || ''} ${u.ubicacion || ''}`.toLowerCase().includes(f)));
+    poner(lista, vis.length ? tabla(['Código', 'N° de serie', 'Batería', 'Estado', 'Dónde está', 'Desde', ''],
+      vis.map(u => [
+        el('b', { text: u.tag }),
+        u.n_serie || '—',
+        descUnidad(u) || '—',
+        pillUni(u),
+        u.estado === 'instalada'
+          ? el('span', {}, [document.createTextNode(`${u.sistema_tag} · ${u.posicion_tag}`), el('small', { class: 'bat-sub', text: u.sistema_nombre })])
+          : u.estado === 'baja' ? (u.baja_motivo || '—') : (u.ubicacion || '—'),
+        u.estado === 'instalada' ? (u.instalada_desde ? `${fFecha(u.instalada_desde)} (${edadTxt(u.instalada_desde)})` : '—')
+          : u.estado === 'baja' ? (u.baja ? fFecha(u.baja) : '—')
+          : (u.ultimo_retiro ? `retirada ${fFecha(u.ultimo_retiro)}` : u.ingreso ? `ingresó ${fFecha(u.ingreso)}` : '—'),
+        el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirUnidad(u.id) })
+      ]), { etiquetas: true })
+      : el('p', { class: 'vacio', text: 'Ninguna batería con ese filtro.' }));
+  };
+  filtro.addEventListener('input', pintar); selEst.addEventListener('change', pintar);
+
+  const n = k => unis.filter(u => u.estado === k).length;
+  // cada KPI es además el atajo para filtrar por ese estado
+  const atajo = (nodo, k) => {
+    nodo.style.cursor = 'pointer';
+    nodo.title = k ? 'Ver solo estas' : 'Ver todas';
+    nodo.onclick = () => { selEst.value = k; pintar(); };
+    return nodo;
+  };
+  poner(zona,
+    el('div', { class: 'kpis seccion' }, [
+      atajo(kpi(unis.length, 'baterías registradas'), ''),
+      atajo(kpi(n('instalada'), 'instaladas'), 'instalada'),
+      atajo(kpi(n('taller'), 'en el taller', n('taller') ? 'aviso' : ''), 'taller'),
+      atajo(kpi(n('baja'), 'dadas de baja'), 'baja')
+    ]),
+    el('div', { class: 'fila seccion' }, [
+      el('div', { class: 'buscador crece' }, [filtro]),
+      el('div', { class: 'bat-campo-corto' }, [campo('Estado', selEst)])
+    ]),
+    lista);
+  pintar();
+}
+
+/* --------------------------------------------- alta de baterías nuevas */
+function altaUnidades() {
+  const f = {
+    marca: el('input', { placeholder: 'Ej.: Ritar' }), modelo: el('input', { placeholder: 'Ej.: RA12-200' }),
+    ah: numInput(''), v: numInput('12'), quimica: selectDe(QUIMICAS, 'vrla_gel'),
+    fab: el('input', { type: 'date' }), ingreso: el('input', { type: 'date', value: hoyISO() }),
+    ubic: el('input', { value: 'Taller eléctrico', placeholder: 'Taller, bodega, pañol…' }),
+    notas: el('input', { placeholder: 'Orden de compra, proveedor…' })
+  };
+  const modo = selectDe({ series: 'Tengo los números de serie', cantidad: 'Solo sé cuántas son' }, 'series');
+  const series = el('textarea', { rows: 5, placeholder: 'Un número de serie por línea' });
+  const cuantas = numInput('1');
+  const zonaModo = el('div');
+  const pintarModo = () => poner(zonaModo, modo.value === 'series'
+    ? campo('Números de serie', series, 'Una por línea. Se crea una batería por cada serie.')
+    : campo('¿Cuántas?', cuantas, 'Se crean sin número de serie; se lo puedes poner después a cada una.'));
+  modo.addEventListener('change', pintarModo); pintarModo();
+
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Cargar las baterías', onclick: async () => {
+    const lista = series.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const n = Math.round(aNum(cuantas.value) || 0);
+    if (modo.value === 'series' && !lista.length) return toast('Escribe al menos un número de serie', true);
+    if (modo.value === 'cantidad' && (!n || n < 1)) return toast('Indica cuántas baterías son', true);
+    if (n > 200) return toast('Son demasiadas de una vez (máximo 200)', true);
+    btn.disabled = true;
+    const r = await rpc('crear_unidades', {
+      p: { marca: f.marca.value.trim() || null, modelo: f.modelo.value.trim() || null, ah: aNum(f.ah.value),
+           v_nominal: aNum(f.v.value), quimica: f.quimica.value, fecha_fabricacion: f.fab.value || null,
+           ingreso: f.ingreso.value || hoyISO(), ubicacion: f.ubic.value.trim() || null, notas: f.notas.value.trim() || null },
+      p_series: modo.value === 'series' ? lista : null,
+      p_n: modo.value === 'cantidad' ? n : 1
+    });
+    if (r.error) { btn.disabled = false; return toast('No se pudo cargar: ' + r.error.message, true); }
+    cerrarModal();
+    const ids = (r.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x);
+    toast(ids.length === 1 ? 'Batería cargada' : `${ids.length} baterías cargadas`);
+    render();
+    if (ids.length) setTimeout(() => etiquetasDe(ids), 300);
+  } });
+
+  modal('Baterías que llegaron al taller', [
+    el('p', { class: 'ayuda', text: 'Se registran acá apenas llegan, antes de instalarlas. Cada una recibe su código y su etiqueta; después se instala en el equipo que haga falta.' }),
+    el('div', { class: 'bat-3col' }, [campo('Marca', f.marca), campo('Modelo', f.modelo), campo('Ah', f.ah)]),
+    el('div', { class: 'bat-3col' }, [campo('Voltaje (V)', f.v), campo('Química', f.quimica), campo('Fecha de fabricación', f.fab)]),
+    el('div', { class: 'bat-3col' }, [campo('Fecha de ingreso', f.ingreso), campo('Dónde quedan', f.ubic), campo('Nota', f.notas)]),
+    campo('Cómo las cargo', modo), zonaModo, btn
+  ], { completo: true });
+}
+
+/* ------------------------------------------------- ficha de la batería */
+function abrirUnidad(id) { st.unidadId = id; ir('bat_unidad'); }
+async function abrirCodigo(id) {
+  if (!acceso.ver) return toast('No tienes acceso al módulo Baterías', true);
+  const { data, error } = await q('v_unidades').select('id').eq('id', id).maybeSingle();
+  if (error) return toast(error.message, true);
+  if (!data) return toast(`No existe la batería ${codigoUnidad(id)}. ¿La etiqueta es de otro sistema?`, true);
+  abrirUnidad(id);
+}
+
+async function vistaUnidad(c) {
+  const id = st.unidadId;
+  if (!id) { ir('bat_unidades'); return; }
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando la batería…' })]);
+  c.append(zona);
+  let u, hist, lect;
+  try {
+    const { data, error } = await q('v_unidades').select('*').eq('id', id).single();
+    if (error) throw error;
+    u = data;
+    [{ data: hist }, { data: lect }] = await Promise.all([
+      q('instalaciones').select('*, posicion:posiciones(id, tag, orden, banco:bancos(id, nombre, v_unidad, umbral_aviso_pct, umbral_falla_pct, sistema:sistemas(id, tag, nombre)))')
+        .eq('unidad_id', id).order('desde', { ascending: false }),
+      q('lecturas').select('*, sesion:sesiones(id, fecha, condicion, anulada, banco_id)').eq('unidad_id', id)
+    ]);
+  } catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+
+  $('#titulo-vista').textContent = `${u.tag}${u.n_serie ? ' · ' + u.n_serie : ''}`;
+  $('#subtitulo-vista').textContent = descUnidad(u);
+
+  const medidas = (lect || [])
+    .filter(l => l.sesion && !l.sesion.anulada && !l.descartada && l.r_mohm !== null)
+    .sort((a, b) => new Date(a.sesion.fecha) - new Date(b.sesion.fecha));
+  const serie = [{ nombre: u.tag, puntos: medidas.map(l => ({ t: new Date(l.sesion.fecha).getTime(), r: Number(l.r_mohm) })) }];
+  const tend = tendencia(serie[0].puntos);
+  const base = medidas.length ? Number(medidas[0].r_mohm) : null;
+  const ult = medidas.length ? Number(medidas[medidas.length - 1].r_mohm) : null;
+  const delta = base && ult ? ((ult - base) / base) * 100 : null;
+
+  const datos = el('div', { class: 'bat-datos' }, [
+    ['Código', u.tag], ['N° de serie', u.n_serie], ['Marca / modelo', [u.marca, u.modelo].filter(Boolean).join(' ')],
+    ['Capacidad', u.ah ? `${n1(u.ah)} Ah` : null], ['Voltaje', u.v_nominal ? `${n1(u.v_nominal)} V` : null],
+    ['Química', QUIMICAS[u.quimica]], ['Fabricada', u.fecha_fabricacion ? `${fFecha(u.fecha_fabricacion)} (${edadTxt(u.fecha_fabricacion)})` : null],
+    ['Ingresó', u.ingreso ? fFecha(u.ingreso) : null],
+    ['Estado', EST_UNI[u.estado]?.[0]],
+    ['Dónde está', u.estado === 'instalada' ? `${u.sistema_tag} · ${u.posicion_tag}` : u.estado === 'baja' ? '—' : (u.ubicacion || 'Sin indicar')],
+    ['Instalada desde', u.estado === 'instalada' && u.instalada_desde ? `${fFecha(u.instalada_desde)} (${edadTxt(u.instalada_desde)})` : null],
+    ['De baja', u.baja ? `${fFecha(u.baja)}${u.baja_motivo ? ' · ' + u.baja_motivo : ''}` : null],
+    ['Veces instalada', String(u.veces_instalada || 0)]
+  ].filter(([, v]) => v).map(([k, v]) => el('div', {}, [el('small', { text: k }), el('b', { text: v })])));
+
+  const acciones = el('div', { class: 'fila seccion' }, [
+    el('button', { class: 'btn chico', text: '← Inventario', onclick: () => ir('bat_unidades') }),
+    acceso.editar ? el('button', { class: 'btn chico', text: 'Editar datos', onclick: () => editarUnidad(u) }) : null,
+    acceso.editar && u.estado === 'taller' ? el('button', { class: 'btn chico primario', text: 'Instalar en un equipo', onclick: () => instalarUnidad(u) }) : null,
+    acceso.editar && u.estado === 'instalada' ? el('button', { class: 'btn chico', text: 'Retirar del equipo', onclick: () => retirarPosicion(u.posicion_id, u, () => render()) }) : null,
+    acceso.editar && u.estado === 'taller' ? el('button', { class: 'btn chico', text: 'Dar de baja', onclick: () => darBaja(u) }) : null,
+    acceso.editar && u.estado === 'baja' ? el('button', { class: 'btn chico', text: 'Deshacer la baja', onclick: () => darBaja(u, true) }) : null,
+    el('button', { class: 'btn chico', text: 'Etiqueta QR', onclick: () => etiquetasDe([u.id]) }),
+    u.estado === 'instalada' ? el('button', { class: 'btn chico', text: 'Ver el equipo', onclick: () => abrirSistema(u.sistema_id) }) : null
+  ]);
+
+  const tablaHist = (hist || []).length ? tabla(['Equipo', 'Posición', 'Desde', 'Hasta', 'Duró', 'Por qué salió'],
+    hist.map(i => {
+      const p = i.posicion, s = p?.banco?.sistema;
+      return [
+        s ? el('button', { class: 'btn chico', text: `${s.tag} · ${s.nombre}`, onclick: () => abrirSistema(s.id) }) : '—',
+        p ? `${p.tag} (pos. ${p.orden})` : '—',
+        fFecha(i.desde), i.hasta ? fFecha(i.hasta) : el('b', { text: 'acá está' }),
+        duracionTxt(i.desde, i.hasta || hoyISO()), i.motivo_retiro || '—'
+      ];
+    })) : el('p', { class: 'ayuda', text: 'Todavía no se ha instalado en ningún equipo.' });
+
+  const tablaMed = medidas.length ? tabla(['Fecha', 'Condición', 'mΩ', 'Δ vs su primera', 'V', '°C', ''],
+    [...medidas].reverse().map(l => {
+      const d = base ? ((Number(l.r_mohm) - base) / base) * 100 : null;
+      return [fFecha(l.sesion.fecha), CONDICIONES[l.sesion.condicion]?.[0] || '—', nD(l.r_mohm, 2),
+        d === null ? '—' : `${d >= 0 ? '+' : ''}${nD(d, 0)} %`,
+        l.vdc !== null ? nD(l.vdc, 2) : '—', l.temp_c !== null ? nD(l.temp_c, 1) : '—',
+        el('button', { class: 'btn chico', text: 'Ver medición', onclick: () => abrirSesion(l.sesion.id) })];
+    }), { etiquetas: true })
+    : el('p', { class: 'ayuda', text: 'Todavía no tiene mediciones. Se le van sumando solas a medida que se mide el banco donde esté instalada.' });
+
+  poner(zona, acciones,
+    u.estado === 'baja' ? el('p', { class: 'banda bad', text: `Dada de baja el ${fFecha(u.baja)}${u.baja_motivo ? ': ' + u.baja_motivo : ''}.` }) : null,
+    el('section', { class: 'seccion' }, [el('h2', { text: 'Ficha' }), datos]),
+    medidas.length ? el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Cómo viene evolucionando' }),
+      el('div', { class: 'kpis' }, [
+        kpi(nD(ult, 2) + ' mΩ', 'última medición'),
+        kpi(base ? nD(base, 2) + ' mΩ' : '—', 'su primera medición'),
+        kpi(delta === null ? '—' : `${delta >= 0 ? '+' : ''}${nD(delta, 0)} %`, 'desde entonces',
+          delta !== null && delta >= 40 ? 'alerta' : delta !== null && delta >= 20 ? 'aviso' : ''),
+        kpi(tend ? `${tend.mohmPorAño >= 0 ? '+' : ''}${nD(tend.mohmPorAño, 2)}` : '—', 'mΩ por año')
+      ]),
+      serie[0].puntos.length > 1 ? graficoTendencia(serie, { alto: 220 }) : el('p', { class: 'ayuda', text: 'Con una sola medición todavía no hay tendencia que mostrar.' })
+    ]) : null,
+    el('section', { class: 'seccion' }, [el('h2', { text: 'Dónde ha estado' }), tablaHist]),
+    el('section', { class: 'seccion' }, [el('h2', { text: 'Sus mediciones' }), tablaMed]),
+    u.notas ? el('section', { class: 'seccion' }, [el('h2', { text: 'Notas' }), el('p', { text: u.notas })]) : null
+  );
+}
+
+function editarUnidad(u) {
+  const f = {
+    serie: el('input', { value: u.n_serie || '' }), marca: el('input', { value: u.marca || '' }),
+    modelo: el('input', { value: u.modelo || '' }), ah: numInput(u.ah ?? ''), v: numInput(u.v_nominal ?? ''),
+    quimica: selectDe(QUIMICAS, u.quimica || 'vrla_gel'), fab: el('input', { type: 'date', value: u.fecha_fabricacion || '' }),
+    ingreso: el('input', { type: 'date', value: u.ingreso || '' }),
+    ubic: el('input', { value: u.ubicacion || '' }), notas: el('textarea', { rows: 2, value: u.notas || '' })
+  };
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Guardar', onclick: async () => {
+    btn.disabled = true;
+    const r = await q('unidades').update({
+      n_serie: f.serie.value.trim() || null, marca: f.marca.value.trim() || null, modelo: f.modelo.value.trim() || null,
+      ah: aNum(f.ah.value), v_nominal: aNum(f.v.value), quimica: f.quimica.value,
+      fecha_fabricacion: f.fab.value || null, ingreso: f.ingreso.value || null,
+      ubicacion: f.ubic.value.trim() || null, notas: f.notas.value.trim() || null
+    }).eq('id', u.id);
+    if (r.error) { btn.disabled = false; return toast(r.error.message, true); }
+    cerrarModal(); toast('Batería guardada'); render();
+  } });
+  modal(`Batería ${u.tag}`, [
+    el('p', { class: 'ayuda', text: 'El código no se puede cambiar: es el que está pegado en la batería.' }),
+    el('div', { class: 'bat-3col' }, [campo('N° de serie', f.serie), campo('Marca', f.marca), campo('Modelo', f.modelo)]),
+    el('div', { class: 'bat-3col' }, [campo('Ah', f.ah), campo('Voltaje (V)', f.v), campo('Química', f.quimica)]),
+    el('div', { class: 'bat-3col' }, [campo('Fecha de fabricación', f.fab), campo('Fecha de ingreso', f.ingreso), campo('Dónde está', f.ubic)]),
+    campo('Notas', f.notas), btn
+  ], { completo: true });
+}
+
+function darBaja(u, deshacer = false) {
+  if (deshacer) {
+    if (!confirm(`¿Devolver la batería ${u.tag} al taller como disponible?`)) return;
+    rpc('dar_baja', { p_unidad: u.id, p_deshacer: true }).then(r => {
+      if (r.error) return toast(r.error.message, true);
+      toast('La batería vuelve al taller'); render();
+    });
+    return;
+  }
+  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const motivo = el('input', { placeholder: 'Ej.: resistencia al doble de su base, hinchada, con fuga…' });
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Dar de baja', onclick: async () => {
+    btn.disabled = true;
+    const r = await rpc('dar_baja', { p_unidad: u.id, p_fecha: fecha.value || hoyISO(), p_motivo: motivo.value.trim() || null });
+    if (r.error) { btn.disabled = false; return toast(r.error.message, true); }
+    cerrarModal(); toast('Batería dada de baja'); render();
+  } });
+  modal(`Dar de baja ${u.tag}`, [
+    el('p', { class: 'ayuda', text: 'La batería sale del inventario disponible, pero su historial y sus mediciones se conservan: sirven para saber cuánto duró y por qué falló.' }),
+    el('div', { class: 'bat-2col' }, [campo('Fecha de la baja', fecha), campo('Motivo', motivo)]), btn
+  ]);
+}
+
+/* Instalar una batería del taller: se elige el equipo y la posición. */
+async function instalarUnidad(u) {
+  let sistemas;
+  try { sistemas = await traerSistemas(); }
+  catch (e) { return toast('No se pudieron cargar los equipos: ' + e.message, true); }
+  const conPos = sistemas.filter(s => s.activo !== false && s.bancos.length);
+  if (!conPos.length) return toast('No hay equipos con banco cargado', true);
+
+  const selS = selectDe(Object.fromEntries(conPos.map(s => [s.id, `${s.tag} · ${s.nombre}`])), conPos[0].id);
+  const selP = el('select');
+  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const motivo = el('input', { placeholder: 'Por qué sale la que estaba (si hay una)' });
+  const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'taller');
+  const aviso = el('p', { class: 'ayuda' });
+
+  let ocupadas = new Map();
+  const pintarPos = async () => {
+    const s = conPos.find(x => String(x.id) === selS.value);
+    const pos = s.bancos.flatMap(b => b.posiciones.map(p => ({ ...p, banco: b })));
+    const { data: inst } = await q('instalaciones').select('posicion_id, unidad:unidades(id, tag, n_serie)')
+      .in('posicion_id', pos.map(p => p.id)).is('hasta', null);
+    ocupadas = new Map((inst || []).map(i => [i.posicion_id, i.unidad]));
+    poner(selP, ...pos.map(p => el('option', { value: p.id,
+      text: `${p.tag} · ${p.banco.nombre} pos. ${p.orden}` + (ocupadas.has(p.id) ? ` — ocupada por ${ocupadas.get(p.id).tag}` : ' — libre') })));
+    pintarAviso();
+  };
+  const pintarAviso = () => {
+    const ocup = ocupadas.get(Number(selP.value));
+    aviso.textContent = ocup
+      ? `Esa posición está ocupada por ${ocup.tag}${ocup.n_serie ? ' (' + ocup.n_serie + ')' : ''}: se retira y en su lugar queda ${u.tag}.`
+      : 'La posición está libre.';
+    aviso.className = ocup ? 'banda warn' : 'ayuda';
+  };
+  selS.addEventListener('change', pintarPos);
+  selP.addEventListener('change', pintarAviso);
+  await pintarPos();
+
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Instalar', onclick: async () => {
+    btn.disabled = true;
+    const r = await rpc('instalar', { p_posicion: Number(selP.value), p_unidad: u.id, p_fecha: fecha.value || hoyISO(),
+      p_motivo: motivo.value.trim() || null, p_destino: destino.value });
+    if (r.error) { btn.disabled = false; return toast('No se pudo instalar: ' + r.error.message, true); }
+    cerrarModal(); toast('Batería instalada'); render();
+  } });
+  modal(`Instalar ${u.tag}`, [
+    el('div', { class: 'bat-2col' }, [campo('Equipo', selS), campo('Posición', selP)]),
+    aviso,
+    el('div', { class: 'bat-3col' }, [campo('Fecha', fecha), campo('Motivo del retiro', motivo), campo('La que sale', destino)]),
+    btn
+  ], { completo: true });
+}
+
+/* Retirar la batería de una posición sin poner otra. */
+function retirarPosicion(posicionId, u, alTerminar) {
+  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const motivo = el('input', { placeholder: 'Ej.: para prueba en taller, resistencia alta…' });
+  const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'taller');
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Retirar', onclick: async () => {
+    btn.disabled = true;
+    const r = await rpc('retirar', { p_posicion: posicionId, p_fecha: fecha.value || hoyISO(),
+      p_motivo: motivo.value.trim() || null, p_destino: destino.value });
+    if (r.error) { btn.disabled = false; return toast('No se pudo retirar: ' + r.error.message, true); }
+    cerrarModal(); toast('Batería retirada'); (alTerminar || render)();
+  } });
+  modal(`Retirar ${u?.tag || 'la batería'}`, [
+    el('p', { class: 'ayuda', text: 'La posición queda vacía. Sus mediciones anteriores quedan amarradas a esta batería y la acompañan donde vaya.' }),
+    el('div', { class: 'bat-3col' }, [campo('Fecha', fecha), campo('Motivo', motivo), campo('Destino', destino)]), btn
+  ]);
+}
+
+/* ===================================================================
+   12c · ETIQUETAS
+   Dos cosas distintas y por eso dos etiquetas, igual que el punto y el
+   medidor de Cierre de Mes:
+     · la BATERÍA lleva su QR (CM-B-…) pegado encima y se lo lleva puesto
+       al taller, a otro equipo o a la chatarra;
+     · la POSICIÓN lleva solo su número, pegado en el rack. No se mueve
+       nunca, así que no necesita QR ni nombrar a la batería que tiene hoy.
+   =================================================================== */
+const LEEME_BAT =
+  'El QR de cada batería (CM-B-…) se pega en la batería y la acompaña toda su vida:\n' +
+  'al taller, a otro equipo o a la baja. Escanéalo desde la app para ver su historia.\n' +
+  'El número de posición se pega en el rack, no en la batería: la posición no se mueve.\n\n';
+
+const etiquetaDeUnidad = u => ({
+  codigo: codigoUnidad(u.id), titulo: u.tag, clase: 'bateria', que: 'BATERÍA',
+  carpeta: 'baterias', zip: 'QR_Baterias', leeme: LEEME_BAT,
+  pie: [[u.marca, u.modelo].filter(Boolean).join(' '), u.ah ? `${n1(u.ah)} Ah` : null,
+        u.n_serie ? 'serie ' + u.n_serie : null].filter(Boolean).join(' · ') || 'Batería'
+});
+
+async function etiquetasDe(ids) {
+  const { data, error } = await q('v_unidades').select('*').in('id', ids).order('tag');
+  if (error) return toast(error.message, true);
+  const etq = (data || []).map(etiquetaDeUnidad);
+  modal(etq.length === 1 ? `Etiqueta de ${data[0].tag}` : `${etq.length} etiquetas`, [
+    el('p', { class: 'ayuda', text: 'Se pega en la batería. Imprímela a 2,5 cm de lado o más y protégela con cinta transparente.' }),
+    el('div', { class: 'etiquetas vista-previa' }, etq.map(A.dibujarEtiqueta)),
+    el('div', { class: 'fila', style: 'margin-top:14px' }, [
+      el('button', { class: 'btn primario', text: 'Imprimir', onclick: () => A.imprimirEtiquetas(etq) }),
+      el('button', { class: 'btn', text: 'Descargar como imágenes', onclick: e => A.descargarQR(etq, e.target) })
+    ]),
+    el('p', { class: 'ayuda', id: 'qr-paso' })
+  ], { completo: etq.length > 2 });
+}
+
+async function vistaEtiquetasBat(c) {
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando…' })]);
+  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text:
+    'Dos rótulos distintos: el QR va pegado en la batería y viaja con ella; el número de posición va pegado en el rack y no se mueve nunca. ' +
+    'Por eso ninguno de los dos nombra al otro: si lo hicieran, quedarían mintiendo el día de un cambio.' }), zona);
+
+  let unis, sistemas;
+  try { [unis, sistemas] = await Promise.all([traerUnidades(), traerSistemas()]); }
+  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+
+  // --- QR de baterías
+  const selEst = selectDe({ todas: 'Todas', taller: 'Solo las del taller', instalada: 'Solo las instaladas', sin: 'Las que aún no imprimí' }, 'todas');
+  const prev = el('div');
+  const acc = el('div', { class: 'fila' });
+  const pintarBat = () => {
+    const vis = unis.filter(u => u.baja === null && (
+      selEst.value === 'todas' ? true :
+      selEst.value === 'sin' ? !u.veces_instalada : u.estado === selEst.value));
+    const etq = vis.map(etiquetaDeUnidad);
+    poner(prev,
+      el('p', { class: 'ayuda', text: `${etq.length} etiqueta${etq.length === 1 ? '' : 's'} · ` +
+        (etq.length ? `entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.` : 'nada que imprimir con ese filtro.') }),
+      el('div', { class: 'etiquetas vista-previa' }, etq.slice(0, 9).map(A.dibujarEtiqueta)),
+      etq.length > 9 ? el('p', { class: 'ayuda', text: `Vista previa de 9 de ${etq.length}; se imprimen todas.` }) : null);
+    poner(acc,
+      el('button', { class: 'btn primario', disabled: !etq.length || null, text: 'Imprimir las etiquetas', onclick: () => A.imprimirEtiquetas(etq) }),
+      el('button', { class: 'btn', disabled: !etq.length || null, text: 'Descargar los QR como imágenes', onclick: e => A.descargarQR(etq, e.target) }));
+  };
+  selEst.addEventListener('change', pintarBat);
+
+  // --- números de posición para el rack
+  const selSis = selectDe(Object.fromEntries(sistemas.filter(s => s.activo !== false && s.bancos.length)
+    .map(s => [s.id, `${s.tag} · ${s.nombre}`])), '', '— elegir equipo —');
+  const prevPos = el('div');
+  const pintarPos = () => {
+    const s = sistemas.find(x => String(x.id) === selSis.value);
+    if (!s) return poner(prevPos, el('p', { class: 'ayuda', text: 'Elige un equipo para ver sus números.' }));
+    const nums = s.bancos.flatMap(b => b.posiciones.map(p => ({ p, b })));
+    poner(prevPos,
+      el('p', { class: 'ayuda', text: `${nums.length} números. Van pegados en el rack, en el orden en que vas a medir con el tester: la lectura 001 es la posición 1.` }),
+      el('div', { class: 'bat-numeros' }, nums.slice(0, 12).map(({ p, b }) => numeroPosicion(p, b, s))),
+      el('button', { class: 'btn primario', style: 'margin-top:14px', text: 'Imprimir los números',
+        onclick: () => imprimirNumeros(s, nums) }));
+  };
+  selSis.addEventListener('change', pintarPos);
+
+  poner(zona,
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'QR de las baterías' }),
+      el('p', { class: 'ayuda', text: 'Una por batería, con su código. Se pega apenas llega al taller, antes de instalarla.' }),
+      el('div', { class: 'bat-campo-corto' }, [campo('Cuáles', selEst)]), acc, prev
+    ]),
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Números de posición para el rack' }),
+      el('p', { class: 'ayuda', text: 'Sin QR: es solo el número grande para saber el orden de medición. Se pega en el estante, no en la batería.' }),
+      el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]), prevPos
+    ]));
+  pintarBat(); pintarPos();
+}
+
+const hojas = (n, porHoja) => { const h = Math.ceil(n / porHoja); return h === 1 ? '1 hoja' : `${h} hojas`; };
+
+const numeroPosicion = (p, b, s) => el('div', { class: 'bat-numero' }, [
+  el('span', { class: 'n', text: String(p.orden) }),
+  el('span', { class: 'tx' }, [el('b', { text: p.tag }), el('small', { text: `${s.tag} · ${b.nombre}` })])
+]);
+
+function imprimirNumeros(s, nums) {
+  A.imprimirHoja(el('div', { class: 'hoja-etiquetas' }, [
+    el('div', { class: 'bat-numeros' }, nums.map(({ p, b }) => numeroPosicion(p, b, s)))
+  ]));
+}
+
+/* Propone el siguiente TAG libre para un equipo nuevo: UPS-001, FV-002…
+   El TAG es lo que lee la persona; el código del QR es el id y nunca cambia. */
+function sugerirTagSistema(tipo, usados) {
+  const pre = { ups: 'UPS', fv: 'FV', rectificador: 'RECT', banco_dc: 'BDC', otro: 'EQ' }[tipo] || 'EQ';
+  const n = new Set(usados.map(t => String(t).toUpperCase()));
+  for (let i = 1; i < 1000; i++) {
+    const t = `${pre}-${String(i).padStart(3, '0')}`;
+    if (!n.has(t)) return t;
+  }
+  return pre + '-' + Date.now();
+}
+
 /* ===================================================================
    13 · REGISTRO EN LA APP
    =================================================================== */
@@ -1745,10 +2287,13 @@ window.BAT = {
   alIniciar,
   acceso: () => acceso.ver,
   titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar mediciones', bat_ficha: 'Equipo', bat_sesion: 'Medición',
-    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas QR de baterías', bat_accesos: 'Accesos a Baterías' },
-  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_accesos'],
+    bat_unidades: 'Inventario de baterías', bat_unidad: 'Batería',
+    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_accesos: 'Accesos a Baterías' },
+  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_accesos', 'bat_unidades', 'bat_unidad'],
   vistas: { bat_estado: vistaEstado, bat_importar: vistaImportar, bat_ficha: vistaFicha, bat_sesion: vistaSesion,
+    bat_unidades: vistaUnidades, bat_unidad: vistaUnidad,
     bat_informes: vistaInformes, bat_etiquetas: vistaEtiquetasBat, bat_accesos: vistaAccesos },
+  abrirCodigo,
   // para pruebas
   _logica: { leerCSVFluke, analizarSesion, tendencia }
 };

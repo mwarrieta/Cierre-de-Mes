@@ -9173,6 +9173,7 @@ function anularRecarga(r) {
    distintas: el punto se queda, el equipo se cambia.
      CM-P-<id>  · punto de medición  (etiqueta pegada en la estructura)
      CM-E-<id>  · equipo / medidor   (etiqueta pegada en el instrumento)
+     CM-B-<id>  · batería            (etiqueta pegada en la batería, módulo Baterías)
    Se escanean por separado: primero dónde estoy, después con qué mido.
    Una sola foto con los dos códigos suena cómodo, pero obliga a pegarlos
    juntos y a acertar el encuadre; y si el medidor se cambia, la etiqueta
@@ -9180,12 +9181,13 @@ function anularRecarga(r) {
    =================================================================== */
 const codigoPunto  = id => 'CM-P-' + id;
 const codigoEquipo = id => 'CM-E-' + id;
+const codigoBateria = id => 'CM-B-' + id;
 
 function leerCodigo(txt) {
   if (!txt) return null;
-  const m = String(txt).trim().toUpperCase().match(/CM-([PE])-(\d+)/);
+  const m = String(txt).trim().toUpperCase().match(/CM-([PEB])-(\d+)/);
   if (!m) return null;
-  return { clase: m[1] === 'P' ? 'punto' : 'equipo', id: Number(m[2]) };
+  return { clase: { P: 'punto', E: 'equipo', B: 'bateria' }[m[1]], id: Number(m[2]) };
 }
 
 // Android lee QR de forma nativa. iOS no: ahí se carga jsQR, que pesa y
@@ -9295,7 +9297,8 @@ function escanear(titulo = 'Escanear código') {
 // Del código al punto: acepta el del punto y el del medidor.
 function resolverCodigo(codigo) {
   const c = leerCodigo(codigo);
-  if (!c) return { error: 'Ese código no es de Cierre de Mes. Los nuestros empiezan por CM-P- o CM-E-.' };
+  if (!c) return { error: 'Ese código no es de Cierre de Mes. Los nuestros empiezan por CM-P-, CM-E- o CM-B-.' };
+  if (c.clase === 'bateria') return { error: 'Ese es el código de una batería; se escanea desde el módulo Baterías.' };
 
   if (c.clase === 'punto') {
     const vs = S.catalogo.variables.filter(v => v.punto.id === c.id);
@@ -9312,6 +9315,8 @@ function resolverCodigo(codigo) {
 async function escanearYAbrir() {
   const txt = await escanear('Escanear punto o medidor');
   if (!txt) return;
+  const c = leerCodigo(txt);
+  if (c?.clase === 'bateria') return window.BAT?.abrirCodigo(c.id);
   const r = resolverCodigo(txt);
   if (r.error) return toast(r.error, true);
   // La captura es del punto completo: ya no hay que elegir variable.
@@ -9543,20 +9548,20 @@ async function descargarQR(etiquetas, boton) {
     for (let i = 0; i < etiquetas.length; i++) {
       const e = etiquetas[i];
       paso(`Dibujando ${i + 1} de ${etiquetas.length}…`);
-      const carpeta = e.clase === 'punto' ? 'puntos' : 'medidores';
+      const carpeta = e.carpeta || (e.clase === 'punto' ? 'puntos' : 'medidores');
       const nombre = `${e.codigo}_${L(e.titulo.replace(/³/g, '3'))}.png`;
       zip.file(`etiquetas/${carpeta}/${nombre}`, await aBlob(lienzoEtiqueta(e)));
       zip.file(`solo-qr/${carpeta}/${nombre}`, await aBlob(lienzoQR(e.codigo, 560)));
       if (i % 8 === 0) await new Promise(r => setTimeout(r));   // no congelar la pantalla
     }
-    zip.file('leeme.txt',
+    zip.file('leeme.txt', (etiquetas[0]?.leeme || '') +
       'etiquetas/  · la etiqueta lista para pegar: QR + nombre + código (1080 x 420 px)\n' +
       'solo-qr/    · el QR solo, para plantillas que ya traen el texto\n\n' +
       'Imprime el QR a 2,5 cm de lado o más; por debajo de eso la cámara del celular sufre.\n' +
       'La etiqueta del punto no nombra al medidor y la del medidor no nombra al punto:\n' +
       'los equipos se cambian y la etiqueta quedaría mintiendo.\n');
     paso('Comprimiendo…');
-    descargar(await zip.generateAsync({ type: 'blob' }), `QR_Cierre_de_Mes_${new Date().toISOString().slice(0,10)}.zip`);
+    descargar(await zip.generateAsync({ type: 'blob' }), `${etiquetas[0]?.zip || 'QR_Cierre_de_Mes'}_${new Date().toISOString().slice(0,10)}.zip`);
     paso('');
     toast(`${etiquetas.length * 2} imágenes listas`);
   } catch (err) {
@@ -9574,7 +9579,7 @@ function dibujarEtiqueta(e) {
     el('div', { class: 'txt' }, [
       // En terreno hay que distinguir de un vistazo cuál etiqueta es cuál,
       // porque van pegadas a medio metro una de otra.
-      el('span', { class: 'que', text: e.clase === 'punto' ? 'PUNTO' : 'MEDIDOR' }),
+      el('span', { class: 'que', text: e.que || (e.clase === 'punto' ? 'PUNTO' : 'MEDIDOR') }),
       el('strong', { text: e.titulo }),
       el('span', { class: 'cod', text: e.codigo }),
       el('span', { class: 'pie', text: e.pie })
@@ -9642,7 +9647,8 @@ async function revisarVersion() {
 }
 // Lo que usan los módulos que viven en otros archivos (baterias.js).
 window.APP = { S, sb, DB, el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num,
-  imprimirHoja, descargar, abrirVisorFoto, cargarScript };
+  imprimirHoja, descargar, abrirVisorFoto, cargarScript,
+  escanear, imprimirEtiquetas, descargarQR, dibujarEtiqueta, esAdmin, esSupervisor };
 
 sb.auth.onAuthStateChange((evento) => {
   if (evento === 'SIGNED_OUT') location.reload();

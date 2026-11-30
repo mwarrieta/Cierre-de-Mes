@@ -1906,3 +1906,36 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
   .chip-modulo{pointer-events:none;cursor:default}
   .chip-modulo::after{content:none}
 }
+
+/* ---------- inventario de baterías ---------- */
+.btn-bat{display:flex;flex-direction:column;align-items:flex-start;gap:0;padding:2px 6px;border:1px solid var(--line);
+  border-radius:var(--radio);background:var(--surface);cursor:pointer;text-align:left;line-height:1.2}
+.btn-bat:hover{border-color:var(--acento)}
+.btn-bat b{font-size:13px}
+.btn-bat small{font-size:11px;color:var(--ink-3)}
+input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
+.etiqueta.bateria .que{background:#c2410c;color:#fff}
+
+/* números de posición para pegar en el rack: sin QR, solo el número grande */
+.bat-numeros{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.bat-numero{display:flex;align-items:center;gap:10px;border:1px dashed var(--line-2);border-radius:6px;
+  padding:8px 10px;background:#fff;color:#000}
+.bat-numero .n{font-size:40px;font-weight:800;line-height:1;min-width:48px;text-align:center}
+.bat-numero .tx{display:flex;flex-direction:column;min-width:0}
+.bat-numero .tx b{font-size:11px;line-height:1.15;word-break:break-all}
+.bat-numero .tx small{font-size:10px;color:#555}
+@media print{
+  .bat-numeros{grid-template-columns:repeat(3,1fr);gap:4mm}
+  .bat-numero{break-inside:avoid;border:1px solid #000}
+}
+@media (max-width:899px){
+  /* el texto que explica la pantalla no compite con los botones por el ancho */
+  .fila.entre > p.ayuda.crece{flex:1 0 100%}
+  .bat-campo-corto{max-width:none}
+}
+.bat-campo-corto{max-width:320px}
+.bat-campo-corto label{margin:0}
+.bat-sincsv{border:1px solid var(--line);border-radius:var(--radio);padding:10px 12px;margin-top:14px;background:var(--surface)}
+.bat-sincsv summary{cursor:pointer;font-weight:600}
+.bat-sincsv .fila{align-items:flex-end;gap:10px}
+.bat-sincsv label{margin:0;min-width:240px}

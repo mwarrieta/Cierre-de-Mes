@@ -1775,3 +1775,95 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
   .impresion .grafico-combi .linea-b{stroke:#2B5EA7}
   .impresion .grafico-combi circle.linea-b{fill:#2B5EA7}
 }
+
+/* ===================================================================
+   PORTADA · los dos módulos
+   =================================================================== */
+.portada-mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;
+  width:100%;max-width:640px;margin-top:8px}
+.portada-mod{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 18px 16px;
+  cursor:pointer;box-shadow:var(--sombra);min-height:140px;transition:border-color .15s ease,transform .15s ease}
+.portada-mod:hover{border-color:var(--acento);transform:translateY(-1px)}
+.portada-mod:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+.portada-mod strong{font-size:18px}
+.portada-mod .pm-ico{color:var(--acento);line-height:0}
+.portada-mod .pm-txt{font-size:13.5px;color:var(--ink-3);line-height:1.4}
+
+/* ===================================================================
+   BATERÍAS
+   =================================================================== */
+.bat-sub{display:block;font-size:12px;color:var(--ink-3);font-weight:400;margin-top:2px;white-space:normal}
+.bat-form label{display:block}
+.bat-form small.ayuda{display:block;margin-top:3px}
+.bat-2col{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
+.bat-3col{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 14px}
+.bat-det{margin:10px 0;border:1px solid var(--line);border-radius:var(--radio);padding:8px 12px;background:var(--surface)}
+.bat-det summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--ink-2)}
+.bat-det[open] summary{margin-bottom:8px}
+
+.bat-datos{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 18px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radio);padding:14px 16px}
+.bat-datos small{display:block;font-size:11.5px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em}
+.bat-datos b{font-weight:600;font-size:14.5px;overflow-wrap:anywhere}
+.bat-datos.chico{margin:10px 0;padding:10px 12px}
+.bat-datos.chico b{font-size:13.5px}
+
+.bat-banco{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--sombra)}
+.bat-banco h2{font-size:18px}
+.bat-dibujo-caja{overflow-x:auto;margin:12px 0;padding:8px;background:var(--ground);border-radius:var(--radio)}
+.bat-dibujo{width:100%;min-width:320px;max-width:980px;height:auto;display:block;margin:0 auto}
+.bat-dibujo .bat-pos{font:700 14px system-ui,sans-serif;fill:var(--ink);text-anchor:middle}
+.bat-dibujo .bat-val{font:600 11.5px system-ui,sans-serif;fill:var(--ink);text-anchor:middle;font-variant-numeric:tabular-nums}
+.bat-dibujo .bat-val2{font:11px system-ui,sans-serif;fill:var(--ink-3);text-anchor:middle;font-variant-numeric:tabular-nums}
+.bat-dibujo .bat-con{stroke:var(--ink-3);stroke-width:2}
+.bat-dibujo .bat-cad{font:700 12px system-ui,sans-serif;fill:var(--ink-3)}
+.bat-dibujo .bat-borne{font:700 18px system-ui,sans-serif;fill:var(--ink-2);text-anchor:middle}
+.bat-graf .bat-limite{stroke:var(--bad);stroke-width:1.4;stroke-dasharray:6 4}
+.bat-graf .bat-limite-txt{font-size:10.5px;fill:var(--bad);text-anchor:end}
+.bat-leyenda{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;color:var(--ink-2)}
+.bat-leyenda i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.bat-malo{color:var(--bad);font-weight:700}
+
+.bat-drop{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;
+  border:2px dashed var(--line-2);border-radius:12px;padding:34px 18px;background:var(--surface);
+  cursor:pointer;margin-bottom:16px;transition:border-color .15s,background .15s}
+.bat-drop b{font-size:17px}
+.bat-drop span{font-size:13.5px;color:var(--ink-3);max-width:520px}
+.bat-drop:hover,.bat-drop.sobre{border-color:var(--acento);background:var(--acento-suave)}
+.bat-import{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;
+  margin-bottom:16px;box-shadow:var(--sombra)}
+.bat-import h3{font-size:15px}
+
+.bat-fotos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.bat-foto{position:relative;width:132px;height:132px;border-radius:var(--radio);overflow:hidden;border:1px solid var(--line);background:var(--surface-2)}
+.bat-foto img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.bat-foto .icono{position:absolute;top:4px;right:4px;width:28px;height:28px;min-height:0;border-radius:50%;
+  background:rgba(0,0,0,.55);color:#fff;border:0;font-size:13px;padding:0}
+
+/* ---------- informe impreso ---------- */
+.bat-informe .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:6px 0 8px}
+.bat-informe .kpi{border:1px solid #bbb;padding:6px 8px;border-radius:4px;background:#fff}
+.bat-informe .kpi .v{font-size:15px;font-weight:700}
+.bat-informe .kpi .k{font-size:9px;color:#444}
+.bat-inf-datos th{width:14%;background:#f2f2f2!important;font-weight:600;text-transform:none!important;letter-spacing:0!important;font-size:9.5px!important}
+.bat-informe table.planilla th{text-transform:none;letter-spacing:0}
+.bat-informe table.planilla:not(.bat-inf-datos) td:nth-child(2){white-space:nowrap}
+.bat-inf-dibujo .bat-dibujo{max-height:70mm}
+.bat-inf-datos td{width:36%}
+.bat-inf-dibujo{border:1px solid #bbb;border-radius:4px;padding:6px;margin:6px 0;break-inside:avoid}
+.bat-inf-dibujo .bat-dibujo{max-width:100%;min-width:0}
+.bat-inf-dibujo .bat-pos,.bat-inf-dibujo .bat-val{fill:#000}
+.bat-inf-concl{font-size:11px!important;line-height:1.45;border-left:3px solid #000;padding:4px 0 4px 8px!important}
+.bat-inf-fotos{break-inside:avoid}
+.bat-inf-rejilla{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.bat-inf-rejilla img{width:100%;height:62mm;object-fit:cover;border:1px solid #bbb}
+.bat-firmas{width:100%;margin-top:28px;border-collapse:collapse}
+.bat-firmas td{width:50%;text-align:center;padding:26px 14px 0;font-size:10px;vertical-align:bottom}
+.bat-firmas td:first-child{border-top:none}
+.bat-firmas td::before{content:"";display:block;border-top:1px solid #000;margin:0 18% 4px}
+.bat-informe .figura{margin:8px 0;padding:6px;border:1px solid #bbb;box-shadow:none;break-inside:avoid}
+.bat-informe .ayuda{font-size:9px;color:#333}
+@media print{
+  .bat-informe .grafico .grid{stroke:#ccc}
+}

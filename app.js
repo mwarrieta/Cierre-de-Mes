@@ -364,6 +364,7 @@ async function arrancar() {
     const req = b.dataset.rol;
     const ok = req === 'admin' ? esAdmin()
              : req === 'casa_fuerza' ? (esSupervisor() || !!S.usuario.casa_fuerza)
+             : req === 'baterias' ? false            // se decide más abajo, con la base
              : esSupervisor();
     b.hidden = !ok;
   });
@@ -376,6 +377,14 @@ async function arrancar() {
   if (!S.usuario.casa_fuerza && !(S.catalogo.generadores || []).length) {
     $$('#menu [data-rol="casa_fuerza"]').forEach(b => { b.hidden = true; });
   }
+  // Baterías (baterias.js): el menú aparece solo si la base dice que esta cuenta
+  // tiene acceso. Los admin lo tienen siempre; el resto, si un admin se lo da.
+  let verBat = false;
+  if (window.BAT) {
+    Object.assign(TITULOS, window.BAT.titulos);
+    try { verBat = await window.BAT.alIniciar(); } catch (e) { console.warn(e); }
+  }
+  $$('#menu [data-rol="baterias"]').forEach(b => { b.hidden = !verBat; });
   construirNavInferior();
 
   // En iOS, Safari borra el almacenamiento tras unos días sin usar el sitio.
@@ -636,6 +645,7 @@ $$('#menu button[data-vista]').forEach(b =>
 const SOLO_ADMIN = ['usuarios', 'auditoria', 'sugerencias'];
 function ir(vista) {
   if (SOLO_ADMIN.includes(vista) && !esAdmin()) vista = null;
+  if (/^bat_/.test(vista || '') && !window.BAT?.acceso()) vista = null;
   if (!TITULOS[vista]) vista = esSupervisor() ? 'consumos' : 'terreno';
   if (S.puntoAbierto && S.fichaSucia && !confirm('Hay cambios sin guardar en este punto. ¿Salir igual?')) return;
   S.puntoAbierto = null; S.fichaSucia = false; S.puntoEnHistorial = false;
@@ -647,7 +657,7 @@ function ir(vista) {
 }
 
 const TITULOS = {
-  inicio: 'Cierre de Mes',
+  inicio: 'Inicio',
   terreno: 'Terreno', cierrecf: 'Cierre de generadores', consumoscf: 'Casa de Fuerza · Consumos de generadores',
   consumos: 'Consumos e informes', avisos: 'Avisos', equipos: 'Equipos',
   dispositivo: 'Este dispositivo',
@@ -826,7 +836,7 @@ function render() {
   marcarNav();
   $('#titulo-vista').textContent = TITULOS[S.vista] || '';
   $('#subtitulo-vista').textContent =
-    ['inicio','sugerencias','equipos','puntos','grupos','respaldo','usuarios','auditoria','avisos','consumos','consumoscf','dispositivo','generadores','etiquetas','cierrecf','recargas'].includes(S.vista) ? ''
+    ['inicio','sugerencias','equipos','puntos','grupos','respaldo','usuarios','auditoria','avisos','consumos','consumoscf','dispositivo','generadores','etiquetas','cierrecf','recargas'].includes(S.vista) || /^bat_/.test(S.vista) ? ''
       : S.vista === 'recargas' ? ''
       : S.vista === 'terreno' ? nombreCampana(S.periodo)
       : nombrePeriodo(S.vista === 'consumos' ? S.periodoConsumo : S.periodo);
@@ -835,7 +845,7 @@ function render() {
   // en vez de pisar la vista nueva.
   const c = el('div');
   // Consumos usa todo el ancho de la pantalla: la tabla es lo principal.
-  $('#contenido').classList.toggle('ancho', ['consumos', 'consumoscf', 'auditoria', 'respaldo', 'cierrecf', 'generadores', 'recargas', 'usuarios', 'sugerencias'].includes(S.vista));
+  $('#contenido').classList.toggle('ancho', ['consumos', 'consumoscf', 'auditoria', 'respaldo', 'cierrecf', 'generadores', 'recargas', 'usuarios', 'sugerencias', ...(window.BAT?.anchas || [])].includes(S.vista));
   $('#contenido').replaceChildren(c);
   ({
     inicio: vistaInicio,
@@ -845,18 +855,32 @@ function render() {
     puntos: vistaPuntos, grupos: vistaGrupos, respaldo: vistaRespaldo,
     usuarios: vistaUsuarios, sugerencias: vistaSugerencias, auditoria: vistaAuditoria,
     generadores: vistaGeneradores, recargas: vistaRecargas,
-    etiquetas: vistaEtiquetas
+    etiquetas: vistaEtiquetas,
+    ...(window.BAT?.vistas || {})
   }[S.vista] || vistaPuntosSiInstalaciones())(c);
 }
 
 // ------------------------------------------------------------------ portada
 // Pantalla de bienvenida: no muestra ningún dato; se sale de ella con el menú.
+// Si la cuenta tiene acceso a Baterías, la portada ofrece los dos módulos;
+// si no, queda como antes: solo el saludo, y se navega con el menú.
 function vistaInicio(c) {
   const nombre = String(S.usuario?.nombre || '').trim().split(/\s+/)[0];
+  const verBat = !!window.BAT?.acceso();
+  const svg = d => `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const modulo = (ico, titulo, texto, vista) => el('button', { type: 'button', class: 'portada-mod', onclick: () => ir(vista) }, [
+    el('span', { class: 'pm-ico', html: ico }), el('strong', { text: titulo }), el('span', { class: 'pm-txt', text: texto })]);
   c.append(el('section', { class: 'portada' }, [
     el('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }),
     el('h2', { text: nombre ? `Bienvenido, ${nombre}` : 'Bienvenido' }),
-    el('p', { class: 'ayuda', text: 'Cierre de Mes · Lecturas de energía, agua y gas' })
+    verBat ? el('p', { class: 'ayuda', text: '¿Con qué vas a trabajar?' })
+           : el('p', { class: 'ayuda', text: 'Cierre de Mes · Lecturas de energía, agua y gas' }),
+    verBat ? el('div', { class: 'portada-mods' }, [
+      modulo(svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), 'Cierre de Mes', 'Lecturas de energía, agua y gas; consumos e informes',
+        esSupervisor() ? 'consumos' : 'terreno'),
+      modulo(svg('<rect x="2" y="7" width="18" height="12" rx="2"/><path d="M22 11v4M6 7V5h3v2M13 7V5h3v2M6 13h3M13 13h3M14.5 11.5v3"/>'), 'Baterías',
+        'UPS, fotovoltaicos y bancos: mediciones del tester, tendencias e informes', 'bat_estado')
+    ]) : null
   ]));
 }
 
@@ -9545,6 +9569,10 @@ async function revisarVersion() {
     document.getElementById('app').prepend(barra);
   } catch { /* sin conexión o sin archivo: no pasa nada */ }
 }
+// Lo que usan los módulos que viven en otros archivos (baterias.js).
+window.APP = { S, sb, DB, el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num,
+  imprimirHoja, descargar, abrirVisorFoto, cargarScript };
+
 sb.auth.onAuthStateChange((evento) => {
   if (evento === 'SIGNED_OUT') location.reload();
   // Respaldo por si el enlace llegó con otro formato y no se detectó al cargar.

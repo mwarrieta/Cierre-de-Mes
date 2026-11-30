@@ -1913,6 +1913,7 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 .btn-bat:hover{border-color:var(--acento)}
 .btn-bat b{font-size:13px}
 .btn-bat small{font-size:11px;color:var(--ink-3)}
+.btn-bat small.falta{color:var(--warn);font-weight:600}
 input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 .etiqueta.bateria .que{background:#c2410c;color:#fff}
 

@@ -554,7 +554,11 @@ async function vistaEstado(c) {
         el('span', {}, [document.createTextNode(x.s.nombre), x.s.ubicacion ? el('small', { class: 'bat-sub', text: x.s.ubicacion }) : null]),
         TIPOS[x.s.tipo] || x.s.tipo,
         x.s.bancos.map(b => descripcionBanco(b)).join(' / ') || el('span', { class: 'pill warn', text: 'sin banco' }),
-        x.ultima ? fFecha(x.ultima) : '—',
+        x.ultimaSes
+          ? el('button', { class: 'btn-bat', title: 'Abrir esa medición', onclick: () => abrirSesion(x.ultimaSes.id) },
+              [el('b', { text: fFecha(x.ultima) }),
+               (x.ultimaSes.fotos || []).length ? null : el('small', { class: 'falta', text: 'sin fotos' })])
+          : '—',
         x.ultima ? el('span', {}, [pill(x.estado), x.detalle ? el('small', { class: 'bat-sub', text: x.detalle }) : null]) : pill('sin_dato', 'Sin medir'),
         el('span', { class: 'pill ' + (x.prox.vencida ? 'bad' : x.prox.dias <= 14 ? 'warn' : 'neutro'), text: x.prox.txt }),
         el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirSistema(x.s.id) })

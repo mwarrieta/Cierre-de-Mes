@@ -523,7 +523,6 @@ async function vistaEstado(c) {
   ]);
   const btnInforme = el('button', { class: 'btn', text: 'Informe de estado general', disabled: true });
   cab.append(btnInforme);
-  if (acceso.admin) cab.append(el('button', { class: 'btn', text: 'Accesos', onclick: gestionarAccesos }));
   const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando equipos…' })]);
   c.append(cab, zona);
 
@@ -599,7 +598,7 @@ function resumenSistema(s, sesiones) {
 
 /* Quién más ve Baterías. Los admin de Cierre de Mes lo ven siempre;
    al resto se le da acceso aquí (de solo lectura o para cargar mediciones). */
-async function gestionarAccesos() {
+async function gestionarAccesos(alGuardar) {
   const [{ data: gente, error }, { data: acc }] = await Promise.all([
     sb.from('usuarios').select('id, nombre, correo, rol, activo').eq('activo', true).order('nombre'),
     q('acceso').select('*')
@@ -621,7 +620,7 @@ async function gestionarAccesos() {
       else if (f.a) r = await q('acceso').delete().eq('usuario_id', f.u.id);
       if (r?.error) { btn.disabled = false; return toast(`${f.u.nombre}: ${r.error.message}`, true); }
     }
-    cerrarModal(); toast('Accesos guardados');
+    cerrarModal(); toast('Accesos guardados'); if (alGuardar) alGuardar();
   } });
   modal('Accesos a Baterías', [
     el('p', { class: 'ayuda', text: 'Los administradores ven y editan todo. Al resto márcalo aquí: "ve" es solo lectura e informes; "carga" permite importar mediciones, registrar reemplazos y editar equipos.' }),
@@ -805,24 +804,29 @@ function editarBanco(b, sis, conMediciones) {
 function abrirSistema(id) { st.sistemaId = id; ir('bat_ficha'); }
 function abrirSesion(id) { st.sesionId = id; ir('bat_sesion'); }
 
+// Todo lo que necesita la ficha de un equipo (y su informe) en una sola carga.
+async function cargarFicha(id) {
+  const { data, error } = await q('sistemas').select('*, bancos(*, posiciones(id, orden, cadena, lugar, tag))').eq('id', id).single();
+  if (error) throw error;
+  const sis = data;
+  sis.bancos = (sis.bancos || []).filter(b => b.activo !== false).sort((a, b) => a.id - b.id);
+  for (const b of sis.bancos) b.posiciones = (b.posiciones || []).sort((a, x) => a.orden - x.orden);
+  const [sesiones, inst, ev] = await Promise.all([
+    traerSesiones(sis.bancos.map(b => b.id)),
+    traerInstalaciones(sis.bancos.flatMap(b => b.posiciones.map(p => p.id))),
+    q('eventos').select('*').eq('sistema_id', id).order('fecha', { ascending: false })
+  ]);
+  return { sis, sesiones, inst, eventos: ev.data || [] };
+}
+
 async function vistaFicha(c) {
   const id = st.sistemaId;
   if (!id) { ir('bat_estado'); return; }
   const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando el equipo…' })]);
   c.append(zona);
   let sis, sesiones, inst, eventos;
-  try {
-    const { data, error } = await q('sistemas').select('*, bancos(*, posiciones(id, orden, cadena, lugar, tag))').eq('id', id).single();
-    if (error) throw error;
-    sis = data;
-    sis.bancos = (sis.bancos || []).filter(b => b.activo !== false).sort((a, b) => a.id - b.id);
-    for (const b of sis.bancos) b.posiciones = (b.posiciones || []).sort((a, x) => a.orden - x.orden);
-    [sesiones, inst, { data: eventos }] = await Promise.all([
-      traerSesiones(sis.bancos.map(b => b.id)),
-      traerInstalaciones(sis.bancos.flatMap(b => b.posiciones.map(p => p.id))),
-      q('eventos').select('*').eq('sistema_id', id).order('fecha', { ascending: false })
-    ]);
-  } catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar el equipo: ' + e.message })); return; }
+  try { ({ sis, sesiones, inst, eventos } = await cargarFicha(id)); }
+  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar el equipo: ' + e.message })); return; }
   $('#titulo-vista').textContent = `${sis.tag} · ${sis.nombre}`;
   $('#subtitulo-vista').textContent = TIPOS[sis.tipo] || '';
 
@@ -1247,19 +1251,29 @@ function selectorFotos(max = FOTOS_MAX) {
   const blobs = [];
   const prev = el('div', { class: 'bat-fotos' });
   const inp = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-  const btn = el('button', { class: 'btn chico', type: 'button', text: 'Agregar fotos', onclick: () => inp.click() });
+  const cam = el('input', { type: 'file', accept: 'image/*', hidden: true });
+  cam.setAttribute('capture', 'environment');   // en el celular abre la cámara directo
   const pintar = () => poner(prev, blobs.map((b, i) => el('div', { class: 'bat-foto' }, [
     el('img', { src: URL.createObjectURL(b), alt: '' }),
     el('button', { class: 'icono', type: 'button', text: '✕', onclick: () => { blobs.splice(i, 1); pintar(); } })
   ])));
-  inp.addEventListener('change', async () => {
-    for (const f of [...inp.files]) {
+  const alElegir = async e => {
+    const origen = e.target;
+    for (const f of [...origen.files]) {
       if (blobs.length >= max) { toast(`Máximo ${max} fotos`, true); break; }
       try { blobs.push(await DB.comprimirFoto(f)); } catch { toast('No se pudo leer ' + f.name, true); }
     }
-    inp.value = ''; pintar();
-  });
-  return { nodo: el('div', {}, [prev, btn, inp]), leer: () => blobs };
+    origen.value = ''; pintar();
+  };
+  inp.addEventListener('change', alElegir);
+  cam.addEventListener('change', alElegir);
+  return {
+    nodo: el('div', {}, [prev, el('div', { class: 'fila' }, [
+      el('button', { class: 'btn chico', type: 'button', text: 'Tomar foto', onclick: () => cam.click() }),
+      el('button', { class: 'btn chico', type: 'button', text: 'Elegir de la galería', onclick: () => inp.click() })
+    ]), inp, cam]),
+    leer: () => blobs
+  };
 }
 
 async function subirFotos(sistemaId, sesionId, blobs, desde = 0) {
@@ -1652,15 +1666,89 @@ function exportarLecturas(sis, sesiones) {
   A.descargar(new Blob(['﻿' + lin.join('\r\n')], { type: 'text/csv' }), `${sis.tag}_lecturas_${hoyISO()}.csv`);
 }
 
+
+/* ===================================================================
+   VISTAS DE MENÚ · Informes, Etiquetas QR, Accesos
+   =================================================================== */
+async function vistaInformes(c) {
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando equipos…' })]);
+  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Los informes se abren en una hoja lista para imprimir o guardar como PDF.' }), zona);
+  let sistemas, sesiones;
+  try {
+    sistemas = await traerSistemas();
+    sesiones = await traerSesiones(sistemas.flatMap(s => s.bancos.map(b => b.id)));
+  } catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+  const filas = sistemas.filter(s => s.activo !== false).map(s => resumenSistema(s, sesiones));
+  poner(zona,
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Estado general de todos los equipos' }),
+      el('p', { class: 'ayuda', text: 'Una hoja con el estado de cada equipo: cuáles tienen baterías para vigilar o reemplazar y cuáles tienen la medición vencida.' }),
+      el('button', { class: 'btn primario', text: 'Generar informe de estado general', disabled: !filas.length || null, onclick: () => informeFlota(filas) })
+    ]),
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Informe de un equipo' }),
+      el('p', { class: 'ayuda', text: 'Historia completa: mediciones, tendencias, reemplazos y eventos. El informe de una sola medición se genera desde la ficha de esa medición.' }),
+      filas.length
+        ? tabla(['TAG', 'Equipo', 'Última medición', 'Estado', ''], filas.map(x => [
+            el('b', { text: x.s.tag }), x.s.nombre,
+            x.ultima ? fFecha(x.ultima) : '—',
+            x.ultima ? pill(x.estado) : pill('sin_dato', 'Sin medir'),
+            el('button', { class: 'btn chico', text: 'Generar informe', onclick: async () => {
+              try { const d = await cargarFicha(x.s.id); informeEquipo(d.sis, d.sesiones, d.inst, d.eventos); }
+              catch (e) { toast('No se pudo generar: ' + e.message, true); }
+            } })
+          ]), { etiquetas: true })
+        : el('p', { class: 'vacio', text: 'Todavía no hay equipos cargados.' })
+    ]));
+}
+
+async function vistaEtiquetasBat(c) {
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando bancos…' })]);
+  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Una etiqueta QR por posición de batería. Se pegan una vez y sirven aunque cambies la batería: lo que cambia es la batería que está en esa posición.' }), zona);
+  let sistemas;
+  try { sistemas = await traerSistemas(); }
+  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+  const filas = sistemas.filter(s => s.activo !== false).flatMap(s => s.bancos.map(b => [
+    el('b', { text: s.tag }), s.nombre, b.nombre, descripcionBanco(b), `${b.posiciones.length} posiciones`,
+    el('button', { class: 'btn chico', text: 'Imprimir etiquetas', onclick: () => etiquetasBanco(s, b) })
+  ]));
+  poner(zona, filas.length
+    ? tabla(['TAG', 'Equipo', 'Banco', 'Configuración', 'Posiciones', ''], filas, { etiquetas: true })
+    : el('p', { class: 'vacio', text: 'Todavía no hay bancos cargados.' }));
+}
+
+async function vistaAccesos(c) {
+  if (!acceso.admin) { c.append(el('p', { class: 'error', text: 'Solo los administradores gestionan accesos.' })); return; }
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando…' })]);
+  c.append(el('div', { class: 'fila entre seccion' }, [
+    el('p', { class: 'ayuda crece', text: 'Quién puede entrar al módulo Baterías. Los administradores lo tienen siempre. "Ve" es solo lectura e informes; "Carga" permite importar mediciones, registrar reemplazos y editar equipos.' }),
+    el('button', { class: 'btn primario', text: 'Cambiar accesos', onclick: () => gestionarAccesos(() => render()) })
+  ]), zona);
+  const [{ data: gente, error }, { data: acc }] = await Promise.all([
+    sb.from('usuarios').select('id, nombre, correo, rol, activo').eq('activo', true).order('nombre'),
+    q('acceso').select('*')
+  ]);
+  if (error) { poner(zona, el('p', { class: 'error', text: error.message })); return; }
+  const mapa = new Map((acc || []).map(a => [a.usuario_id, a]));
+  poner(zona, tabla(['Persona', 'Rol', 'Acceso a Baterías'],
+    gente.filter(u => !/@cierre\.test$/i.test(u.correo || '')).map(u => {
+      const a = mapa.get(u.id);
+      return [el('span', {}, [document.createTextNode(u.nombre), el('small', { class: 'bat-sub', text: u.correo || '' })]), u.rol,
+        u.rol === 'admin' ? pill('ok', 'Administrador') : a ? pill(a.puede_editar ? 'aviso' : 'ok', a.puede_editar ? 'Carga' : 'Solo ve') : '—'];
+    }), { etiquetas: true }));
+}
+
 /* ===================================================================
    13 · REGISTRO EN LA APP
    =================================================================== */
 window.BAT = {
   alIniciar,
   acceso: () => acceso.ver,
-  titulos: { bat_estado: 'Baterías', bat_importar: 'Baterías · Importar mediciones', bat_ficha: 'Baterías · Equipo', bat_sesion: 'Baterías · Medición' },
-  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar'],
-  vistas: { bat_estado: vistaEstado, bat_importar: vistaImportar, bat_ficha: vistaFicha, bat_sesion: vistaSesion },
+  titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar mediciones', bat_ficha: 'Equipo', bat_sesion: 'Medición',
+    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas QR de baterías', bat_accesos: 'Accesos a Baterías' },
+  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_accesos'],
+  vistas: { bat_estado: vistaEstado, bat_importar: vistaImportar, bat_ficha: vistaFicha, bat_sesion: vistaSesion,
+    bat_informes: vistaInformes, bat_etiquetas: vistaEtiquetasBat, bat_accesos: vistaAccesos },
   // para pruebas
   _logica: { leerCSVFluke, analizarSesion, tendencia }
 };

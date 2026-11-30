@@ -180,7 +180,7 @@ input[type=number]{-moz-appearance:textfield}
    al tocar una se abre un panel con sus pantallas. El ☰ queda solo para la
    cuenta (usuario, Este dispositivo, contraseña, cerrar sesión). */
 .menu-grupo{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
-.menu-grupo:first-child{border-top:none;margin-top:0;padding-top:0}
+.menu-mods:empty + .menu-grupo{border-top:none;margin-top:0;padding-top:0}
 .menu .grupo-cab{display:flex;align-items:center;gap:12px;width:100%;font-weight:600;color:var(--ink)}
 .grupo-cab .ico,.grupo-cab .chev,.navinf .ico{
   stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -1866,4 +1866,43 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 .bat-informe .ayuda{font-size:9px;color:#333}
 @media print{
   .bat-informe .grafico .grid{stroke:#ccc}
+}
+
+/* ---------- módulos: Cierre de Mes · Baterías · Administración ---------- */
+[data-mod="cm"]{--mod:#0e6f68}
+[data-mod="bat"]{--mod:#c2410c}
+[data-mod="adm"]{--mod:#475569}
+:root[data-modo="dark"] [data-mod="cm"]{--mod:#4fbdaf}
+:root[data-modo="dark"] [data-mod="bat"]{--mod:#fb923c}
+:root[data-modo="dark"] [data-mod="adm"]{--mod:#94a3b8}
+@media (prefers-color-scheme:dark){
+  :root:not([data-modo="light"]) [data-mod="cm"]{--mod:#4fbdaf}
+  :root:not([data-modo="light"]) [data-mod="bat"]{--mod:#fb923c}
+  :root:not([data-modo="light"]) [data-mod="adm"]{--mod:#94a3b8}
+}
+.fuera{display:none!important}
+.barra{border-top:3px solid var(--mod,transparent)}
+.chip-modulo{display:inline-flex;align-items:center;gap:4px;margin:0;padding:0;border:none;background:none;
+  font:inherit;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--mod);cursor:pointer;line-height:1.3}
+.chip-modulo[hidden]{display:none}
+.chip-modulo::after{content:"▾";font-size:10px}
+.menu-mods{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+.menu-mods:empty{display:none}
+.menu .menu-mods button{border-left:4px solid var(--mod);border-radius:6px var(--radio) var(--radio) 6px;font-weight:600}
+.menu .menu-mods button.sel{background:color-mix(in srgb,var(--mod) 14%,transparent);color:var(--mod)}
+.menu-mod-tit{padding:6px 12px;border-left:4px solid var(--mod);font-size:12px;font-weight:700;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--mod)}
+.panel-nav-lista button[data-mod]{border-left:4px solid var(--mod)}
+.portada-mod[data-mod]{border-top:4px solid var(--mod)}
+.portada-admin{margin-top:18px}
+#btn-admin svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#btn-admin.sel{color:var(--mod)}
+@media (max-width:899px){
+  .menu .menu-mods,.menu .menu-mod-tit{display:none}
+  #btn-admin{display:none!important}
+}
+@media (min-width:900px){
+  .chip-modulo{pointer-events:none;cursor:default}
+  .chip-modulo::after{content:none}
 }

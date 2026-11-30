@@ -385,6 +385,7 @@ async function arrancar() {
     try { verBat = await window.BAT.alIniciar(); } catch (e) { console.warn(e); }
   }
   $$('#menu [data-rol="baterias"]').forEach(b => { b.hidden = !verBat; });
+  $('#btn-admin').hidden = !esAdmin();
   construirNavInferior();
 
   // En iOS, Safari borra el almacenamiento tras unos días sin usar el sitio.
@@ -535,10 +536,72 @@ function marcarNav() {
   if (S.puntoAbierto) cerrarHoja();
 }
 
+/* ---------- módulos ----------
+   La app tiene tres zonas, y cada una muestra solo su propio menú:
+     Cierre de Mes   (lecturas mensuales: terreno, revisión, informes, generadores)
+     Baterías        (mediciones eventuales del tester, análisis e informes)
+     Administración  (usuarios, accesos, auditoría; solo admin, entra por el engranaje)
+   El módulo se deduce de la pantalla: cada grupo del menú lleva data-mod. */
+const MODULOS = { cm: 'Cierre de Mes', bat: 'Baterías', adm: 'Administración' };
+const MOD_ELEGIBLES = ['cm', 'bat'];
+const enMovil = () => window.matchMedia('(max-width:899px)').matches;
+const modulosDisponibles = () => MOD_ELEGIBLES.filter(m =>
+  $$(`#menu .menu-grupo[data-mod="${m}"]`).some(g => !g.hidden));
+const moduloInicio = m => m === 'bat' ? 'bat_estado' : m === 'adm' ? 'usuarios'
+  : (esSupervisor() ? 'consumos' : 'terreno');
+
+function moduloDeVista(v) {
+  if (v === 'inicio') { const d = modulosDisponibles(); return d.length > 1 ? null : (d[0] || 'cm'); }
+  if (v === 'dispositivo') return S.modulo ?? null;
+  const b = $$('#menu button[data-vista]').find(x => x.dataset.vista === v);
+  const g = b?.closest('.menu-grupo');
+  if (g) return g.dataset.mod;
+  if (/^bat_/.test(v)) return 'bat';
+  return S.modulo || 'cm';
+}
+
+function aplicarModulo(m) {
+  S.modulo = m;
+  if (m) document.body.dataset.mod = m; else delete document.body.dataset.mod;
+  $$('#menu .menu-grupo').forEach(g => g.classList.toggle('fuera', g.dataset.mod !== m));
+  const disp = modulosDisponibles();
+  const chip = $('#chip-modulo');
+  chip.hidden = !m || (disp.length < 2 && m !== 'adm');
+  chip.textContent = m ? MODULOS[m] : '';
+  $('#btn-admin').classList.toggle('sel', m === 'adm');
+  // PC: la barra lateral encabeza con los módulos (o con el nombre de Administración)
+  $('#menu-mods').replaceChildren(...[
+    m === 'adm' ? el('div', { class: 'menu-mod-tit', 'data-mod': 'adm', text: 'Administración' }) : null,
+    ...(disp.length > 1 ? disp.map(k => el('button', {
+      type: 'button', 'data-mod': k, class: k === m ? 'sel' : null, text: MODULOS[k],
+      onclick: () => ir(moduloInicio(k))
+    })) : [])
+  ].filter(Boolean));
+  construirNavInferior();
+}
+
+// Celular: la etiqueta del módulo abre un panel para cambiar de módulo.
+function abrirHojaModulos() {
+  $('#menu').classList.remove('abierto');
+  hojaGrupo = '__modulos';
+  const disp = modulosDisponibles();
+  $('#hoja-tit').textContent = 'Ir a';
+  const op = (txt, vista, sel, k) => el('button', { type: 'button', 'data-mod': k || null, class: sel ? 'sel' : null,
+    text: txt, onclick: () => ir(vista) });
+  $('.panel-nav-lista', $('#hoja')).replaceChildren(...[
+    disp.length > 1 ? op('Inicio', 'inicio', S.vista === 'inicio') : null,
+    ...disp.map(k => op(MODULOS[k], moduloInicio(k), k === S.modulo, k)),
+    S.modulo === 'adm' ? op('Administración', 'usuarios', true, 'adm') : null
+  ].filter(Boolean));
+  $('#hoja').hidden = false;
+  actualizarVelo();
+}
+
 // Se arma después de filtrar #menu por rol: cada usuario ve solo sus secciones.
 // Con una sola sección visible no hay nada que elegir y la barra no aparece.
 function construirNavInferior() {
-  const grupos = $$('#menu .menu-grupo').filter(g => !g.hidden);
+  const grupos = $$('#menu .menu-grupo').filter(g => !g.hidden && !g.classList.contains('fuera')
+    && !(enMovil() && g.hasAttribute('data-solo-pc')));
   const nav = $('#navinf');
   ultimaVistaNav = null;
   nav.replaceChildren(...grupos.map(g => {
@@ -558,10 +621,14 @@ function construirNavInferior() {
 $('#btn-menu').addEventListener('click', () => menuAbierto(!$('#menu').classList.contains('abierto')));
 $('#velo').addEventListener('click', () => { menuAbierto(false); cerrarHoja(); });
 $('#hoja-cerrar').addEventListener('click', cerrarHoja);
+$('#chip-modulo').addEventListener('click', () => hojaGrupo === '__modulos' ? cerrarHoja() : abrirHojaModulos());
+$('#btn-admin').addEventListener('click', () => ir('usuarios'));
+$('#btn-admin-pie').addEventListener('click', () => ir('usuarios'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { menuAbierto(false); cerrarHoja(); } });
 // Si la tablet se gira a horizontal con un panel abierto, se cierra.
 window.matchMedia('(min-width:900px)').addEventListener?.('change', e => {
   if (e.matches) { menuAbierto(false); cerrarHoja(); }
+  if (S.usuario) construirNavInferior();
 });
 $('#modal-cerrar').addEventListener('click', pedirCerrarModal);
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') pedirCerrarModal(); });
@@ -642,7 +709,7 @@ $$('#menu button[data-vista]').forEach(b =>
   b.addEventListener('click', () => ir(b.dataset.vista)));
 
 // Pantallas que solo ve el administrador: además de ocultarse del menú, aquí se cierra la puerta.
-const SOLO_ADMIN = ['usuarios', 'auditoria', 'sugerencias'];
+const SOLO_ADMIN = ['usuarios', 'auditoria', 'sugerencias', 'bat_accesos'];
 function ir(vista) {
   if (SOLO_ADMIN.includes(vista) && !esAdmin()) vista = null;
   if (/^bat_/.test(vista || '') && !window.BAT?.acceso()) vista = null;
@@ -658,12 +725,12 @@ function ir(vista) {
 
 const TITULOS = {
   inicio: 'Inicio',
-  terreno: 'Terreno', cierrecf: 'Cierre de generadores', consumoscf: 'Casa de Fuerza · Consumos de generadores',
+  terreno: 'Terreno', cierrecf: 'Generadores · Cierre del mes', consumoscf: 'Generadores · Consumos',
   consumos: 'Consumos e informes', avisos: 'Avisos', equipos: 'Equipos',
   dispositivo: 'Este dispositivo',
   puntos: 'Puntos de medición', grupos: 'Grupos', respaldo: 'Respaldo',
   usuarios: 'Usuarios', sugerencias: 'Sugerencias y fallas', auditoria: 'Auditoría',
-  generadores: 'Casa de Fuerza · Generadores', recargas: 'Casa de Fuerza · Combustible',
+  generadores: 'Generadores · Equipos', recargas: 'Combustible · Recargas',
   etiquetas: 'Etiquetas QR'
 };
 
@@ -833,6 +900,8 @@ const miniaturaFoto = (galeria, i, clase = '') => el('button', {
 }, [el('img', { class: clase, src: galeria[i].url, alt: 'Foto del medidor' })]);
 
 function render() {
+  const modulo = moduloDeVista(S.vista);
+  if (modulo !== S.modulo) aplicarModulo(modulo);
   marcarNav();
   $('#titulo-vista').textContent = TITULOS[S.vista] || '';
   $('#subtitulo-vista').textContent =
@@ -866,21 +935,23 @@ function render() {
 // si no, queda como antes: solo el saludo, y se navega con el menú.
 function vistaInicio(c) {
   const nombre = String(S.usuario?.nombre || '').trim().split(/\s+/)[0];
-  const verBat = !!window.BAT?.acceso();
+  const disp = modulosDisponibles();
   const svg = d => `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const modulo = (ico, titulo, texto, vista) => el('button', { type: 'button', class: 'portada-mod', onclick: () => ir(vista) }, [
+  const tarjeta = (k, ico, titulo, texto) => el('button', { type: 'button', class: 'portada-mod', 'data-mod': k, onclick: () => ir(moduloInicio(k)) }, [
     el('span', { class: 'pm-ico', html: ico }), el('strong', { text: titulo }), el('span', { class: 'pm-txt', text: texto })]);
+  const TARJETAS = {
+    cm: () => tarjeta('cm', svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), 'Cierre de Mes',
+      'Lecturas mensuales de energía, agua y gas; generadores y combustible; consumos e informes'),
+    bat: () => tarjeta('bat', svg('<rect x="2" y="7" width="18" height="12" rx="2"/><path d="M22 11v4M6 7V5h3v2M13 7V5h3v2M6 13h3M13 13h3M14.5 11.5v3"/>'), 'Baterías',
+      'UPS, fotovoltaicos y bancos: mediciones del tester, tendencias e informes')
+  };
   c.append(el('section', { class: 'portada' }, [
     el('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }),
     el('h2', { text: nombre ? `Bienvenido, ${nombre}` : 'Bienvenido' }),
-    verBat ? el('p', { class: 'ayuda', text: '¿Con qué vas a trabajar?' })
-           : el('p', { class: 'ayuda', text: 'Cierre de Mes · Lecturas de energía, agua y gas' }),
-    verBat ? el('div', { class: 'portada-mods' }, [
-      modulo(svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), 'Cierre de Mes', 'Lecturas de energía, agua y gas; consumos e informes',
-        esSupervisor() ? 'consumos' : 'terreno'),
-      modulo(svg('<rect x="2" y="7" width="18" height="12" rx="2"/><path d="M22 11v4M6 7V5h3v2M13 7V5h3v2M6 13h3M13 13h3M14.5 11.5v3"/>'), 'Baterías',
-        'UPS, fotovoltaicos y bancos: mediciones del tester, tendencias e informes', 'bat_estado')
-    ]) : null
+    disp.length > 1 ? el('p', { class: 'ayuda', text: '¿Con qué vas a trabajar?' })
+                    : el('p', { class: 'ayuda', text: 'Cierre de Mes · Lecturas de energía, agua y gas' }),
+    disp.length > 1 ? el('div', { class: 'portada-mods' }, disp.map(k => TARJETAS[k]())) : null,
+    esAdmin() ? el('button', { type: 'button', class: 'btn link portada-admin', text: 'Administración', onclick: () => ir('usuarios') }) : null
   ]));
 }
 

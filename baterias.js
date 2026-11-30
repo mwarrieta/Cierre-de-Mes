@@ -869,7 +869,11 @@ async function vistaFicha(c) {
     acceso.editar ? el('button', { class: 'btn chico', text: '+ Banco', onclick: () => editarBanco(null, sis, false) }) : null,
     acceso.editar ? el('button', { class: 'btn chico', text: '+ Evento o mantención', onclick: () => nuevoEvento(sis) }) : null,
     acceso.editar ? el('button', { class: 'btn chico primario', text: 'Importar CSV', onclick: () => { st.importarPara = sis.id; ir('bat_importar'); } }) : null,
-    el('button', { class: 'btn chico', text: 'Informe del equipo', onclick: () => informeEquipo(sis, sesiones, inst, eventos || []) }),
+    (() => { const btnInfEq = el('button', { class: 'btn chico', text: 'Informe del equipo', onclick: async () => {
+      btnInfEq.disabled = true; btnInfEq.textContent = 'Generando…';
+      try { await informeEquipo(sis, sesiones, inst, eventos || []); }
+      finally { btnInfEq.disabled = false; btnInfEq.textContent = 'Informe del equipo'; }
+    } }); return btnInfEq; })(),
     el('button', { class: 'btn chico', text: 'Exportar lecturas (CSV)', onclick: () => exportarLecturas(sis, sesiones) }),
     el('button', { class: 'btn chico', text: 'Escanear una batería', onclick: escanearBateria })
   ]);
@@ -1366,10 +1370,23 @@ function medicionManual(sis) {
   const fotos = selectorFotos();
   const zona = el('div');
   let campos = [];
-  const armar = () => {
+  const armar = async () => {
     const b = sis.bancos.find(x => String(x.id) === selB.value);
     campos = b.posiciones.map(p => ({ p, r: numInput('', { placeholder: 'mΩ' }), v: numInput('', { placeholder: 'V' }), t: numInput('', { placeholder: '°C' }) }));
-    poner(zona, tabla(['Pos.', 'TAG', 'mΩ', 'V', '°C'], campos.map(c => [String(c.p.orden), c.p.tag, c.r, c.v, c.t])));
+    poner(zona, el('p', { class: 'cargando', text: 'Viendo qué batería hay en cada posición…' }));
+    let actual = new Map();
+    try {
+      const inst = await traerInstalaciones(b.posiciones.map(p => p.id));
+      actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i.unidad]));
+    } catch { /* si falla, igual se puede escribir sin ver la batería */ }
+    poner(zona, tabla(['Pos.', 'TAG', 'Batería', 'mΩ', 'V', '°C'], campos.map(c => {
+      const u = actual.get(c.p.id);
+      return [String(c.p.orden), c.p.tag,
+        u ? el('button', { class: 'btn-bat', type: 'button', title: 'Abrir esa batería', onclick: () => abrirUnidad(u.id) },
+            [el('b', { text: u.tag }), u.n_serie ? el('small', { text: u.n_serie }) : null])
+          : el('small', { class: 'ayuda', text: 'sin batería instalada' }),
+        c.r, c.v, c.t];
+    })));
   };
   selB.addEventListener('change', armar); armar();
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:14px', text: 'Guardar medición', onclick: async () => {
@@ -1613,6 +1630,18 @@ const datosInf = pares => el('table', { class: 'planilla bat-inf-datos' }, [el('
   chunk(pares.filter(([, v]) => v !== null && v !== undefined && v !== ''), 2).map(par => el('tr', {}, par.flatMap(([k, v]) => [el('th', { text: k }), el('td', { text: String(v) })]))))]);
 const chunk = (a, n) => a.reduce((o, x, i) => (i % n ? o[o.length - 1].push(x) : o.push([x]), o), []);
 
+async function fotosDataUrl(fotos) {
+  const ordenadas = [...(fotos || [])].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
+  const urls = await Promise.all(ordenadas.map(async f => {
+    const { data } = await sb.storage.from(BUCKET).createSignedUrl(f.storage_path, 900);
+    return data?.signedUrl;
+  }));
+  const datas = await Promise.all(urls.filter(Boolean).map(url => fetch(url).then(r => r.blob()).then(bl => new Promise(ok => {
+    const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(bl);
+  })).catch(() => null)));
+  return datas.filter(Boolean);
+}
+
 async function informeSesion(ctx, urlFotos, conclusionTxt) {
   const { ses, b, sis, an, anterior, anAnt, unidades } = ctx;
   const r = an.resumen;
@@ -1668,7 +1697,7 @@ async function informeSesion(ctx, urlFotos, conclusionTxt) {
   A.imprimirHoja(hoja);
 }
 
-function informeEquipo(sis, sesiones, inst, eventos) {
+async function informeEquipo(sis, sesiones, inst, eventos) {
   const sitio = (S.catalogo?.sitios || []).find(x => x.id === sis.sitio_id)?.nombre;
   const partes = [cabecera('Informe de seguimiento del equipo', `${sis.tag} · ${sis.nombre}`),
     datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]], ['Sitio', sitio], ['Ubicación', sis.ubicacion],
@@ -1679,6 +1708,7 @@ function informeEquipo(sis, sesiones, inst, eventos) {
     const ult = ses[ses.length - 1];
     const an = ult ? analizarConHistoria(ult, b, sesiones) : null;
     const lim = Number(b.r_ref_mohm) > 0 ? Number(b.r_ref_mohm) * (1 + b.umbral_falla_pct / 100) : null;
+    const fotosUlt = ult ? await fotosDataUrl(ult.fotos) : [];
     const series = b.posiciones.map(p => ({ nombre: `Pos. ${p.orden}`, puntos: ses.flatMap(s => (s.lecturas || [])
       .filter(l => l.posicion_id === p.id && !l.descartada && l.r_mohm !== null).map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm) }))) }));
     const actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i]));
@@ -1693,7 +1723,11 @@ function informeEquipo(sis, sesiones, inst, eventos) {
           return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—', i ? fFecha(i.desde) : '—', i ? edadTxt(i.desde) : '—',
             ...ses.slice(-6).map(s => { const l = (s.lecturas || []).find(x => x.posicion_id === p.id && !x.descartada); return l ? nD(l.r_mohm, 2) : '—'; })];
         }), ses.slice(-6).map((_, i) => 6 + i)),
-      el('p', { class: 'ayuda', text: 'Valores en mΩ; se muestran las últimas 6 mediciones.' })
+      el('p', { class: 'ayuda', text: 'Valores en mΩ; se muestran las últimas 6 mediciones.' }),
+      fotosUlt.length ? el('div', { class: 'bat-inf-fotos' }, [
+        el('h2', { text: `Registro fotográfico (medición del ${fFecha(ult.fecha)})` }),
+        el('div', { class: 'bat-inf-rejilla' }, fotosUlt.map(src => el('img', { src })))
+      ]) : null
     );
     const retiradas = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id));
     if (retiradas.length) partes.push(el('h2', { text: 'Baterías retiradas' }), tablaInf(['Pos.', 'Batería', 'N° de serie', 'Instalada', 'Retirada', 'Duró', 'Motivo'],

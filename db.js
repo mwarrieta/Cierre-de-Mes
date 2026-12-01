@@ -208,17 +208,32 @@
 
   async function pendientes() { return idb.todos('cola'); }
 
+  // Si se corta la señal a mitad de un pedido, a veces este se queda colgado
+  // para siempre en vez de fallar (típico en celulares con señal intermitente).
+  // Sin este límite, esa única llamada atascada deja la cola entera esperando
+  // para siempre, y "Intentar enviar ahora" no hace nada porque sigue
+  // esperando esa misma llamada vieja. Pasado el límite se da por fallida,
+  // como cualquier otro error de red: queda con su "Último error" a la vista
+  // y la próxima sincronización puede volver a intentarla.
+  function conLimite(prom, ms, msg) {
+    let t;
+    return Promise.race([
+      prom,
+      new Promise((_, rej) => { t = setTimeout(() => rej(new Error(msg || 'Tardó demasiado en responder')), ms); })
+    ]).finally(() => clearTimeout(t));
+  }
+
   // Adjuntar una foto a una lectura que YA existe: sirve para completar meses
   // viejos con el archivo fotográfico que estaba en el teléfono.
   async function subirFotoALectura({ lectura_id, periodo, variable_id, blob, tomada_en }) {
     const ruta = `${periodo}/${variable_id}/${crypto.randomUUID()}.jpg`;
-    const up = await sb.storage.from(C.BUCKET)
-      .upload(ruta, blob, { contentType: 'image/jpeg', upsert: false });
+    const up = await conLimite(sb.storage.from(C.BUCKET)
+      .upload(ruta, blob, { contentType: 'image/jpeg', upsert: false }), 30000, 'La foto tardó demasiado en subir');
     if (up.error) throw up.error;
-    const ins = await sb.from('fotos').insert({
+    const ins = await conLimite(sb.from('fotos').insert({
       lectura_id, storage_path: ruta, bytes: blob.size,
       tomada_en: tomada_en || new Date().toISOString()
-    });
+    }), 20000, 'Tardó demasiado en guardar el registro de la foto');
     if (ins.error) throw ins.error;
     return ruta;
   }
@@ -227,13 +242,13 @@
   // Misma carpeta de almacenamiento, pero colgadas de aviso_id en vez de lectura_id.
   async function subirFotoAAviso({ aviso_id, periodo, blob, tomada_en }) {
     const ruta = `${periodo}/aviso-${aviso_id}/${crypto.randomUUID()}.jpg`;
-    const up = await sb.storage.from(C.BUCKET)
-      .upload(ruta, blob, { contentType: 'image/jpeg', upsert: false });
+    const up = await conLimite(sb.storage.from(C.BUCKET)
+      .upload(ruta, blob, { contentType: 'image/jpeg', upsert: false }), 30000, 'La foto tardó demasiado en subir');
     if (up.error) throw up.error;
-    const ins = await sb.from('fotos').insert({
+    const ins = await conLimite(sb.from('fotos').insert({
       aviso_id, storage_path: ruta, bytes: blob.size,
       tomada_en: tomada_en || new Date().toISOString()
-    });
+    }), 20000, 'Tardó demasiado en guardar el registro de la foto');
     if (ins.error) throw ins.error;
     return ruta;
   }
@@ -294,7 +309,7 @@
         }
 
         if (tipo === 'recarga') {
-          const { error: e2 } = await sb.rpc('registrar_recarga', {
+          const { error: e2 } = await conLimite(sb.rpc('registrar_recarga', {
             p_generador_id: fila.generador_id,
             p_fecha_hora: fila.fecha_hora,
             p_litros: fila.litros,
@@ -306,7 +321,7 @@
             p_operador: fila.operador ?? null,
             p_obs: fila.observaciones ?? null,
             p_dispositivo: fila.dispositivo ?? null
-          });
+          }), 20000, 'Tardó demasiado en registrar la recarga');
           if (e2) throw e2;
           await idb.borrar('cola', idLocal);
           enviados++;
@@ -321,7 +336,7 @@
           // sube las que faltan: guardar_captura no se repite.
           let idPrincipal = principalId, variablePrincipal = principalVar, idAviso = avisoId;
           if (!rpcHecho) {
-            const { data, error: e5 } = await sb.rpc('guardar_captura', {
+            const { data, error: e5 } = await conLimite(sb.rpc('guardar_captura', {
               p_punto_id: fila.punto_id,
               p_periodo: fila.periodo,
               p_fecha_lectura: fila.fecha_lectura,
@@ -329,7 +344,7 @@
               p_avisos: fila.avisos || [],
               p_observacion: fila.observacion ?? null,
               p_dispositivo: fila.dispositivo ?? null
-            });
+            }), 25000, 'Tardó demasiado en guardar la captura');
             if (e5) throw e5;
             idPrincipal = data && data.principal;
             const vp = idPrincipal ? (data.lecturas || []).find(x => x.lectura_id === idPrincipal) : null;
@@ -343,13 +358,13 @@
           // Estado del generador visto en esta toma. Va aparte de guardar_captura
           // porque es del EQUIPO, no de una lectura, y se marca una sola vez.
           if (fila.generador && !item.estadoHecho) {
-            const { error: e6 } = await sb.rpc('registrar_estado_generador', {
+            const { error: e6 } = await conLimite(sb.rpc('registrar_estado_generador', {
               p_generador_id: fila.generador.id,
               p_periodo: fila.periodo,
               p_estado: fila.generador.estado,
               p_obs: fila.generador.observacion ?? null,
               p_observado_en: fila.fecha_lectura
-            });
+            }), 20000, 'Tardó demasiado en registrar el estado del equipo');
             if (e6) throw e6;
             item.estadoHecho = true;
             await idb.guardar('cola', item);
@@ -393,12 +408,12 @@
         // El servidor la aplica directo y es idempotente, así que reintentarla
         // desde la cola no duplica asignaciones.
         if (tipo === 'reasignacion') {
-          const { error: e4 } = await sb.rpc('reasignar_medidor', {
+          const { error: e4 } = await conLimite(sb.rpc('reasignar_medidor', {
             p_punto_id: fila.punto_id,
             p_equipo_id: fila.equipo_id,
             p_motivo: fila.motivo ?? null,
             p_dispositivo: fila.dispositivo ?? null
-          });
+          }), 20000, 'Tardó demasiado en reasignar el medidor');
           if (e4) throw e4;
           await idb.borrar('cola', idLocal);
           enviados++;
@@ -407,7 +422,7 @@
         }
 
         if (tipo === 'movimiento_generador') {
-          const { error: e3 } = await sb.rpc('mover_generador', {
+          const { error: e3 } = await conLimite(sb.rpc('mover_generador', {
             p_generador_id: fila.generador_id,
             p_tipo: fila.movimiento,
             p_fecha: fila.fecha,
@@ -417,7 +432,7 @@
             p_motivo: fila.motivo ?? null,
             p_obs: fila.observaciones ?? null,
             p_dispositivo: fila.dispositivo ?? null
-          });
+          }), 20000, 'Tardó demasiado en registrar el movimiento');
           if (e3) throw e3;
           await idb.borrar('cola', idLocal);
           enviados++;
@@ -427,7 +442,7 @@
 
         // En terreno la lectura y el aviso son el mismo gesto: viajan juntos y el
         // servidor los guarda en una sola llamada, o no se guarda ninguno.
-        const { data: nuevoId, error } = await sb.rpc('guardar_lectura_con_aviso', {
+        const { data: nuevoId, error } = await conLimite(sb.rpc('guardar_lectura_con_aviso', {
           p_variable_id: fila.variable_id,
           p_periodo: fila.periodo,
           p_fecha_lectura: fila.fecha_lectura,
@@ -441,7 +456,7 @@
           p_dispositivo: fila.dispositivo ?? null,
           p_aviso_categoria: fila.aviso_categoria ?? null,
           p_aviso_descripcion: fila.aviso_descripcion ?? null
-        });
+        }), 20000, 'Tardó demasiado en guardar la lectura');
         if (error) throw error;
         const ins = { id: nuevoId };
 
@@ -449,13 +464,13 @@
           const f = await idb.leer('fotos', fotoId);
           if (f && f.blob) {
             const ruta = `${fila.periodo}/${fila.variable_id}/${crypto.randomUUID()}.jpg`;
-            const up = await sb.storage.from(C.BUCKET)
-              .upload(ruta, f.blob, { contentType: 'image/jpeg', upsert: false });
+            const up = await conLimite(sb.storage.from(C.BUCKET)
+              .upload(ruta, f.blob, { contentType: 'image/jpeg', upsert: false }), 30000, 'La foto tardó demasiado en subir');
             if (up.error) throw up.error;
-            const ft = await sb.from('fotos').insert({
+            const ft = await conLimite(sb.from('fotos').insert({
               lectura_id: ins.id, storage_path: ruta, bytes: f.blob.size,
               tomada_en: new Date(f.creado).toISOString()
-            });
+            }), 20000, 'Tardó demasiado en guardar el registro de la foto');
             if (ft.error) throw ft.error;
             await idb.borrar('fotos', fotoId);
           }

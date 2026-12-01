@@ -2035,9 +2035,25 @@ async function vistaDispositivo(c) {
                   const g = (S.catalogo.generadores || []).find(gg => gg.id === x.generador_id);
                   que = (TIPOS_MOV[x.movimiento] || x.movimiento) + ' · ' + (g ? g.n_equipo : x.generador_id);
                   valor = x.horometro != null ? num(x.horometro) + ' h' : '—';
+                } else if (x.tipo === 'captura') {
+                  // Una captura junta varias lecturas (y avisos) de un mismo punto en un
+                  // solo registro: no tiene una sola "variable", así que se describe por
+                  // el punto y cuántas cosas trae, no por una variable que no existe.
+                  const p = S.catalogo.variables.find(vv => vv.punto.id === x.punto_id)?.punto;
+                  que = p ? p.nombre : 'punto ' + x.punto_id;
+                  const nLect = (x.lecturas || []).length, nAv = (x.avisos || []).length;
+                  const partes = [];
+                  if (nLect) partes.push(nLect === 1 ? '1 lectura' : `${nLect} lecturas`);
+                  if (nAv) partes.push(nAv === 1 ? '1 aviso' : `${nAv} avisos`);
+                  if (x.generador) partes.push('estado del equipo');
+                  valor = partes.length ? partes.join(' · ') : '—';
+                } else if (x.tipo === 'reasignacion') {
+                  const p = S.catalogo.variables.find(vv => vv.punto.id === x.punto_id)?.punto;
+                  que = 'Reasignación de medidor · ' + (p ? p.nombre : 'punto ' + x.punto_id);
+                  valor = 'equipo ' + x.equipo_id;
                 } else {
                   const v = S.catalogo.variables.find(vv => vv.id === x.variable_id);
-                  que = v ? `${v.punto.nombre} · ${v.nombre}` : 'variable ' + x.variable_id;
+                  que = v ? `${v.punto.nombre} · ${v.nombre}` : (x.tipo || 'registro') + ' sin reconocer';
                   valor = x.sin_dato ? 'sin dato' : num(x.valor_display ?? (x.valor_mwh || 0) * 1000 + (x.valor_kwh || 0));
                 }
                 return [que, valor, fechaHora(new Date(x.creado).toISOString()),

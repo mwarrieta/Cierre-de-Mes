@@ -9715,16 +9715,26 @@ async function revisarVersion() {
     const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return;
     const { version } = await r.json();
-    if (!version || version === C.VERSION) return;
+    if (!version || version === C.VERSION) { try { sessionStorage.removeItem('cm-actualizando'); } catch {} return; }
+    // Si se acaba de intentar actualizar a esta misma versión y el aparato sigue con
+    // la vieja, no se vuelve a ofrecer en bucle: GitHub Pages guarda los archivos
+    // 10 minutos y la versión nueva puede tardar en llegar. Se avisa y se espera.
+    let intento = null;
+    try { intento = JSON.parse(sessionStorage.getItem('cm-actualizando') || 'null'); } catch {}
+    if (intento && intento.version === version && Date.now() - intento.en < 12 * 60e3) {
+      toast('La versión nueva aún no llegó a este aparato. Se aplicará sola en unos minutos; tus datos están a salvo.');
+      return;
+    }
 
     const barra = el('div', { class: 'banner-version fila' }, [
       el('span', { class: 'crece', text: `Hay una versión nueva de la app (${version}).` }),
       el('button', { class: 'btn chico', text: 'Actualizar ahora', onclick: async e => {
-        e.target.disabled = true;
-        const pend = await DB.pendientes();
-        if (pend.length && !confirm(
-          `Tienes ${pend.length} registro(s) sin enviar. Se conservan en el dispositivo, ` +
-          'pero conviene sincronizar antes. ¿Actualizar igual?')) { e.target.disabled = false; return; }
+        e.target.disabled = true; e.target.textContent = 'Actualizando…';
+        // Los registros sin enviar viven en IndexedDB y la actualización no la toca:
+        // no hace falta preguntar. Si hay señal, de paso se intentan enviar (con tope
+        // de tiempo, para que un registro trabado no impida actualizar).
+        try { if ((await DB.pendientes()).length) await conTope(DB.sincronizar(null, true), 10000); } catch { /* sigue */ }
+        try { sessionStorage.setItem('cm-actualizando', JSON.stringify({ version, en: Date.now() })); } catch {}
         try {
           const reg = await navigator.serviceWorker?.getRegistration();
           await reg?.update();
@@ -9732,6 +9742,11 @@ async function revisarVersion() {
           if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
           await reg?.unregister();
         } catch { /* si algo falla, la recarga igual trae lo nuevo */ }
+        // El navegador también guarda los archivos (GitHub Pages: 10 min). Se pide
+        // cada uno saltándose ese caché para que la recarga traiga lo nuevo de verdad.
+        await Promise.all(['./', './index.html', './config.js', './db.js', './app.js', './baterias.js',
+          './respaldo.js', './styles.css', './sw.js', './supabase.js']
+          .map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
         location.reload();
       } })
     ]);

@@ -38,7 +38,7 @@ self.addEventListener('fetch', e => {
 
     // Se pide la versión fresca aunque ya haya una guardada: si llega, queda
     // lista para el próximo arranque. Si no hay red, no pasa nada.
-    const red = fetch(e.request).then(res => {
+    const red = fetch(e.request.url, { cache: 'no-cache' }).then(res => {
       if (res && res.ok) cache.put(e.request, res.clone());
       return res;
     }).catch(() => null);

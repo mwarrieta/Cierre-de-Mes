@@ -249,6 +249,13 @@
     return e.status === 401 || e.code === 'PGRST301' || e.code === 'PGRST302'
       || /jwt expired|invalid jwt|not authenticated|auth session missing/i.test(String(e.message || ''));
   }
+  // El servidor no pudo atender en ese momento (caído, recargando, esquema aún no
+  // expuesto): el registro no tiene nada de malo y se reintenta.
+  function esErrorPasajero(e) {
+    if (!e) return false;
+    return e.status >= 500 || ['PGRST002', 'PGRST106'].includes(e.code)
+      || /schema cache|invalid schema|bad gateway|service unavailable/i.test(String(e.message || ''));
+  }
   const perfilCache = {
     guardar: p => idb.guardar('catalogo', { clave: 'perfil', datos: p, guardadoEn: Date.now() }),
     leer: async () => (await idb.leer('catalogo', 'perfil'))?.datos || null,
@@ -525,7 +532,7 @@
         console.warn('Falló el envío de un registro:', e);
         // Sin conexión o con la sesión vencida el registro no tiene nada de malo:
         // se deja como estaba y se reintenta cuando se pueda.
-        if (esErrorDeRed(e) && !/tardó demasiado/i.test(String(e.message))) { fallidos++; alAvanzar && alAvanzar(enviados, fallidos, cola.length); continue; }
+        if ((esErrorDeRed(e) && !/tardó demasiado/i.test(String(e.message))) || esErrorPasajero(e)) { fallidos++; alAvanzar && alAvanzar(enviados, fallidos, cola.length); continue; }
         if (esErrorDeSesion(e)) { return { enviados, fallidos: fallidos + 1, sinSesion: true }; }
         item.intentos = (item.intentos || 0) + 1;
         item.ultimoError = e.message || String(e);

@@ -228,7 +228,10 @@ $('#form-login').addEventListener('submit', async e => {
   if (error) {
     const p = $('#login-error');
     p.textContent = error.message === 'Invalid login credentials'
-      ? 'Correo o contraseña incorrectos.' : error.message;
+      ? 'Correo o contraseña incorrectos.'
+      : (!navigator.onLine || DB.esErrorDeRed(error))
+        ? 'Sin señal: para entrar necesitas conexión. Si ya habías entrado antes en este teléfono, vuelve a abrir la app: abre sin señal.'
+        : error.message;
     p.hidden = false;
     return;
   }
@@ -321,23 +324,79 @@ if (window.__errorEnlace) {
 $('#btn-salir').addEventListener('click', async () => {
   const p = await DB.pendientes();
   if (p.length && !confirm(`Tienes ${p.length} registro(s) sin sincronizar. Si cierras sesión se quedan guardados en este dispositivo. ¿Salir igual?`)) return;
+  await DB.perfilCache.borrar().catch(() => {});   // salir de verdad: ya no se abre sin sesión
   await sb.auth.signOut();
   location.reload();
 });
 
 // ------------------------------------------------------------------ arranque
-async function arrancar() {
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user) { $('#vista-login').classList.add('activa'); $('#app').hidden = true; return; }
+// Espera como máximo `ms`: con señal mala una llamada puede colgarse un minuto
+// y la app se quedaría en blanco.
+const conTope = (prom, ms) => {
+  let t;
+  return Promise.race([
+    prom,
+    new Promise((_, rej) => { t = setTimeout(() => rej(new Error('Tardó demasiado en responder')), ms); })
+  ]).finally(() => clearTimeout(t));
+};
 
-  const { data: perfil, error } = await sb.from('usuarios').select('*').eq('id', user.id).single();
-  if (error || !perfil) {
-    $('#login-error').textContent = 'Tu cuenta existe pero no está dada de alta en Cierre de Mes. Pídele a un administrador que te agregue.';
-    $('#login-error').hidden = false;
-    await sb.auth.signOut();
+// Quién es la persona, sin exigir señal.
+//   user      → el servidor confirmó la sesión
+//   sinRed    → no se pudo preguntar (sin señal o señal mala): NO es motivo para sacarla
+//   sinSesion → el servidor respondió y la sesión no sirve: hay que entrar de nuevo
+async function quienSoy() {
+  if (!navigator.onLine) return { sinRed: true };
+  try {
+    const { data: { user }, error } = await conTope(sb.auth.getUser(), 6000);
+    if (user) return { user };
+    if (error && DB.esErrorDeRed(error)) return { sinRed: true };
+    return { sinSesion: true };
+  } catch (e) {
+    return DB.esErrorDeRed(e) ? { sinRed: true } : { sinSesion: true };
+  }
+}
+
+// Sesión vencida con registros sin enviar: se vuelve a la pantalla de entrada.
+// Los registros siguen en el aparato; al entrar, se envían solos.
+async function reingresar() {
+  const n = (await DB.pendientes()).length;
+  mostrarLogin(`Entra de nuevo para enviar ${n ? n + ' registro(s) guardados' : 'lo pendiente'}. No se perdió nada.`);
+}
+
+function mostrarLogin(mensaje) {
+  $('#vista-login').classList.add('activa'); $('#app').hidden = true;
+  if (mensaje) { $('#login-error').textContent = mensaje; $('#login-error').hidden = false; }
+}
+
+async function arrancar() {
+  const guardado = await DB.perfilCache.leer().catch(() => null);
+  const quien = await quienSoy();
+  let perfil = null;
+
+  if (quien.user) {
+    const { data, error } = await conTope(
+      sb.from('usuarios').select('*').eq('id', quien.user.id).single(), 8000
+    ).catch(e => ({ data: null, error: e }));
+    if (data) { perfil = data; DB.perfilCache.guardar(data).catch(() => {}); S.sinConexionAlAbrir = false; }
+    else if (error && DB.esErrorDeRed(error) && guardado && guardado.id === quien.user.id) {
+      perfil = guardado; S.sinConexionAlAbrir = true;           // señal mala: se abre con lo guardado
+    } else {
+      $('#login-error').textContent = 'Tu cuenta existe pero no está dada de alta en Cierre de Mes. Pídele a un administrador que te agregue.';
+      $('#login-error').hidden = false;
+      await sb.auth.signOut();
+      return;
+    }
+  } else if (quien.sinRed) {
+    // Sin señal: abre con el perfil de la última vez. Sin perfil guardado (primera
+    // vez en este teléfono) no hay otra salida que conectarse.
+    if (!guardado) { mostrarLogin('Sin señal: la primera vez que entras en este teléfono necesitas conexión.'); return; }
+    perfil = guardado; S.sinConexionAlAbrir = true;
+  } else {
+    mostrarLogin();
     return;
   }
   S.usuario = perfil;
+  S.sesionVencida = false;
 
   $('#vista-login').classList.remove('activa');
   $('#app').hidden = false;
@@ -369,8 +428,13 @@ async function arrancar() {
     b.hidden = !ok;
   });
 
-  try { S.catalogo = await DB.catalogo(); }
-  catch (e) { toast('No se pudo bajar el catálogo: ' + e.message, true); return; }
+  try { S.catalogo = await conTope(DB.catalogo(), 12000); }
+  catch (e) {
+    // Con señal mala se usa el catálogo guardado en vez de dejar la app en blanco.
+    const local = await DB.leerCache('principal').catch(() => null);
+    if (!local) { toast('No se pudo bajar el catálogo: ' + e.message, true); return; }
+    S.catalogo = local;
+  }
 
   // Casa de Fuerza solo aparece si hay generadores dentro del alcance del
   // usuario: a un supervisor de otra empresa no le sirve un menú vacío.
@@ -382,7 +446,12 @@ async function arrancar() {
   let verBat = false;
   if (window.BAT) {
     Object.assign(TITULOS, window.BAT.titulos);
-    try { verBat = await window.BAT.alIniciar(); } catch (e) { console.warn(e); }
+    try { verBat = await conTope(window.BAT.alIniciar(), 8000); DB.guardarCache('acceso-baterias', verBat); }
+    catch (e) {
+      console.warn(e);
+      // Sin señal no se puede preguntar: se mantiene lo que valía la última vez.
+      if (DB.esErrorDeRed(e) || S.sinConexionAlAbrir) verBat = !!(await DB.leerCache('acceso-baterias').catch(() => false));
+    }
   }
   $$('#menu [data-rol="baterias"]').forEach(b => { b.hidden = !verBat; });
   $('#btn-admin').hidden = !esAdmin();
@@ -407,8 +476,8 @@ async function arrancar() {
 async function refrescarDatos() {
   if (navigator.onLine) {
     try {
-      S.lecturas = await DB.lecturasDelPeriodo(S.periodo);
-      S.ultimas = await DB.ultimasLecturas();
+      S.lecturas = await conTope(DB.lecturasDelPeriodo(S.periodo), 12000);
+      S.ultimas = await conTope(DB.ultimasLecturas(), 12000);
       return;
     } catch (e) { console.warn(e); }
   }
@@ -436,7 +505,9 @@ async function actualizarConexion() {
   poner(b,
     el('span', { class: 'crece', html:
       `<b>${S.pendientes} registro(s) sin enviar</b> · el más antiguo, ${antiguedad}. ` +
-      (navigator.onLine ? 'Hay señal: se están enviando.' : 'Se enviarán solos cuando vuelva la señal.') }),
+      (S.sesionVencida ? 'Tu sesión venció: entra de nuevo con señal para enviarlos.'
+        : navigator.onLine ? 'Hay señal: se están enviando.' : 'Se enviarán solos cuando vuelva la señal.') }),
+    ...(S.sesionVencida ? [el('button', { class: 'btn chico primario', text: 'Entrar para enviar', onclick: reingresar })] : []),
     el('button', { class: 'btn chico', text: 'Ver dispositivo', onclick: () => ir('dispositivo') }));
 }
 
@@ -453,6 +524,12 @@ async function sincronizar(silencioso = false) {
   await actualizarConexion();
   render();
 
+  if (r.sinSesion) {
+    S.sesionVencida = true;
+    await actualizarConexion();
+    toast('Tu sesión venció. Tus registros siguen guardados: toca «Entrar para enviar» y vuelve a entrar con señal.', true);
+    return;
+  }
   if (r.fallidos) toast(`Enviados ${r.enviados}. Quedaron ${r.fallidos} con error.`, true);
   else if (r.enviados) toast(`${r.enviados} registro(s) enviados`);
 }
@@ -4335,10 +4412,10 @@ const mesSiguiente = m => {
    Los meses n/c se guardan por punto (un generador es un punto) como rangos de meses. */
 async function cargarNC() {
   try {
-    const { data, error } = await sb.from('no_corresponde').select('*').order('desde');
-    if (!error) S.nc = data || [];
+    const { data, error } = await conTope(sb.from('no_corresponde').select('*').order('desde'), 8000);
+    if (!error) { S.nc = data || []; DB.guardarCache('nc', S.nc); }
   } catch { /* sin conexión: se usa lo último que se tenía */ }
-  S.nc = S.nc || [];
+  if (!S.nc) S.nc = (await DB.leerCache('nc').catch(() => null)) || [];
 }
 const ncDe = (punto_id, mes) => (S.nc || []).find(r =>
   r.punto_id === punto_id && mes >= r.desde && (!r.hasta || mes <= r.hasta)) || null;
@@ -4358,11 +4435,11 @@ const EV_TIPO = {
 };
 async function cargarEventos() {
   try {
-    const { data, error } = await sb.from('eventos_punto').select('*')
-      .eq('estado', 'vigente').order('desde');
-    if (!error) S.eventos = data || [];
+    const { data, error } = await conTope(sb.from('eventos_punto').select('*')
+      .eq('estado', 'vigente').order('desde'), 8000);
+    if (!error) { S.eventos = data || []; DB.guardarCache('eventos', S.eventos); }
   } catch { /* sin conexión: se usa lo último que se tenía */ }
-  S.eventos = S.eventos || [];
+  if (!S.eventos) S.eventos = (await DB.leerCache('eventos').catch(() => null)) || [];
 }
 /* Los eventos de todo el punto (variable_id null) aplican a cualquiera de sus
    variables; los de una variable, solo a esa. */

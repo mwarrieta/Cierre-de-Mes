@@ -153,10 +153,15 @@
       if (local && navigator.onLine === false) return local.datos;
       if (local && Date.now() - local.datos.bajadoEn < 6 * 3600e3) return local.datos;
     }
-    try { return await descargarCatalogo(); }
-    catch (e) {
-      const local = await idb.leer('catalogo', 'principal');
-      if (local) return local.datos;
+    // Con señal mala el fetch puede quedarse colgado un minuto: si ya hay un
+    // catálogo guardado, se espera poco y se usa ese.
+    const guardado = await idb.leer('catalogo', 'principal');
+    try {
+      return guardado
+        ? await conLimite(descargarCatalogo(), 8000, 'Tardó demasiado en bajar el catálogo')
+        : await descargarCatalogo();
+    } catch (e) {
+      if (guardado) return guardado.datos;
       throw e;
     }
   }
@@ -223,6 +228,41 @@
     ]).finally(() => clearTimeout(t));
   }
 
+  // ---------------- Sesión y perfil guardados en el aparato ----------------
+  // En terreno la señal va y viene. Para abrir la app NO se necesita que el
+  // servidor confirme quién eres: el perfil de la última vez que entraste con
+  // señal queda guardado aquí. Solo "Salir" lo borra.
+  // esErrorDeRed distingue "no hay conexión" de "el servidor dijo que no":
+  // lo primero nunca debe sacarte de la app.
+  function esErrorDeRed(e) {
+    if (!e) return false;
+    const msg = String(e.message || e);
+    return e instanceof TypeError
+      || e.name === 'AuthRetryableFetchError'
+      || e.status === 0
+      || /failed to fetch|networkerror|network request failed|load failed|fetch|timeout|tardó demasiado/i.test(msg);
+  }
+  // Errores de sesión (token vencido o ausente): no son culpa del registro, así
+  // que no deben gastar sus intentos de envío.
+  function esErrorDeSesion(e) {
+    if (!e) return false;
+    return e.status === 401 || e.code === 'PGRST301' || e.code === 'PGRST302'
+      || /jwt expired|invalid jwt|not authenticated|auth session missing/i.test(String(e.message || ''));
+  }
+  const perfilCache = {
+    guardar: p => idb.guardar('catalogo', { clave: 'perfil', datos: p, guardadoEn: Date.now() }),
+    leer: async () => (await idb.leer('catalogo', 'perfil'))?.datos || null,
+    borrar: () => idb.borrar('catalogo', 'perfil')
+  };
+  // Datos chicos que la app pide al abrir y que sin señal quedaban vacíos.
+  const guardarCache = (clave, datos) => idb.guardar('catalogo', { clave, datos }).catch(() => {});
+  const leerCache = async clave => (await idb.leer('catalogo', clave))?.datos ?? null;
+  // ¿Hay una sesión válida en el aparato? Lee solo lo local, no llama al servidor.
+  async function haySesion() {
+    try { const { data } = await sb.auth.getSession(); return !!data?.session; }
+    catch { return false; }
+  }
+
   // Adjuntar una foto a una lectura que YA existe: sirve para completar meses
   // viejos con el archivo fotográfico que estaba en el teléfono.
   async function subirFotoALectura({ lectura_id, periodo, variable_id, blob, tomada_en }) {
@@ -266,6 +306,9 @@
     if (!navigator.onLine) return { enviados: 0, fallidos: 0, sinRed: true };
     const cola = await idb.todos('cola');
     let enviados = 0, fallidos = 0;
+    // Sin sesión no se intenta nada: cada intento fallido gastaría uno de los 5
+    // que tiene cada registro. Quedan guardados hasta que la persona entre.
+    if (cola.length && !(await haySesion())) return { enviados: 0, fallidos: 0, sinSesion: true };
 
     for (const item of cola) {
       // Un registro que ya falló varias veces no se reintenta solo en cada
@@ -480,6 +523,10 @@
         enviados++;
       } catch (e) {
         console.warn('Falló el envío de un registro:', e);
+        // Sin conexión o con la sesión vencida el registro no tiene nada de malo:
+        // se deja como estaba y se reintenta cuando se pueda.
+        if (esErrorDeRed(e) && !/tardó demasiado/i.test(String(e.message))) { fallidos++; alAvanzar && alAvanzar(enviados, fallidos, cola.length); continue; }
+        if (esErrorDeSesion(e)) { return { enviados, fallidos: fallidos + 1, sinSesion: true }; }
         item.intentos = (item.intentos || 0) + 1;
         item.ultimoError = e.message || String(e);
         await idb.guardar('cola', item);
@@ -525,6 +572,7 @@
     lecturasDelPeriodo, lecturasCache, ultimasLecturas, ultimasCache,
     encolar, pendientes, sincronizar, exportarPendientes, subirFotoALectura, subirFotoAAviso,
     descargarBandas, bandasCache, refrescarBandas,
-    estadoAlmacenamiento, pedirPersistencia
+    estadoAlmacenamiento, pedirPersistencia,
+    esErrorDeRed, esErrorDeSesion, perfilCache, guardarCache, leerCache, haySesion, conLimite
   };
 })();

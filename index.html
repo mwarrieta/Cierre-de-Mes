@@ -25,8 +25,18 @@
 </head>
 <body>
 
+<!-- ===================== CARGA =====================
+     Lo primero que se ve. La app decide después si muestra el login o la portada,
+     y así no se alcanza a ver el menú a medio armar. -->
+<section id="vista-carga" class="pantalla activa carga" aria-live="polite">
+  <div>
+    <img src="icon-192.png" alt="" width="72" height="72">
+    <p>Cargando…</p>
+  </div>
+</section>
+
 <!-- ===================== LOGIN ===================== -->
-<section id="vista-login" class="pantalla activa">
+<section id="vista-login" class="pantalla">
   <div class="login-caja">
     <div class="marca">
       <img src="icon-192.png" alt="" width="44" height="44">

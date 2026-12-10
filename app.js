@@ -235,7 +235,7 @@ $('#form-login').addEventListener('submit', async e => {
     p.hidden = false;
     return;
   }
-  await arrancar();
+  await arrancar().catch(falloAlArrancar);
 });
 
 // Cada persona cambia su propia contraseña sin depender del panel de Supabase
@@ -363,12 +363,23 @@ async function reingresar() {
   mostrarLogin(`Entra de nuevo para enviar ${n ? n + ' registro(s) guardados' : 'lo pendiente'}. No se perdió nada.`);
 }
 
+// Tres pantallas, una a la vez: carga (al abrir), entrada (login) y la app. La app no se
+// muestra hasta tener el menú y la portada listos: antes se veía el menú completo un
+// segundo y recién después se ordenaba por módulos.
+function mostrarCarga() {
+  $('#vista-login').classList.remove('activa'); $('#vista-carga').classList.add('activa'); $('#app').hidden = true;
+}
+function mostrarApp() {
+  $('#vista-login').classList.remove('activa'); $('#vista-carga').classList.remove('activa'); $('#app').hidden = false;
+}
 function mostrarLogin(mensaje) {
+  $('#vista-carga').classList.remove('activa');
   $('#vista-login').classList.add('activa'); $('#app').hidden = true;
   if (mensaje) { $('#login-error').textContent = mensaje; $('#login-error').hidden = false; }
 }
 
 async function arrancar() {
+  mostrarCarga();
   const guardado = await DB.perfilCache.leer().catch(() => null);
   const quien = await quienSoy();
   let perfil = null;
@@ -381,8 +392,7 @@ async function arrancar() {
     else if (error && DB.esErrorDeRed(error) && guardado && guardado.id === quien.user.id) {
       perfil = guardado; S.sinConexionAlAbrir = true;           // señal mala: se abre con lo guardado
     } else {
-      $('#login-error').textContent = 'Tu cuenta existe pero no está dada de alta en Volta. Pídele a un administrador que te agregue.';
-      $('#login-error').hidden = false;
+      mostrarLogin('Tu cuenta existe pero no está dada de alta en Volta. Pídele a un administrador que te agregue.');
       await sb.auth.signOut();
       return;
     }
@@ -398,8 +408,6 @@ async function arrancar() {
   S.usuario = perfil;
   S.sesionVencida = false;
 
-  $('#vista-login').classList.remove('activa');
-  $('#app').hidden = false;
   $('#menu-usuario').textContent = `${perfil.nombre} · ${perfil.rol}`;
   // La condición de beta la decía la leyenda del pie; ahora vive acá, una sola vez.
   const pieVer = $('#menu-version');
@@ -432,7 +440,7 @@ async function arrancar() {
   catch (e) {
     // Con señal mala se usa el catálogo guardado en vez de dejar la app en blanco.
     const local = await DB.leerCache('principal').catch(() => null);
-    if (!local) { toast('No se pudo bajar el catálogo: ' + e.message, true); return; }
+    if (!local) { mostrarApp(); toast('No se pudo bajar el catálogo: ' + e.message, true); return; }
     S.catalogo = local;
   }
 
@@ -470,6 +478,7 @@ async function arrancar() {
   revisarVersion();
   // Al abrir la app se muestra una portada sin datos; se navega desde el menú.
   ir('inicio');
+  mostrarApp();                    // recién ahora: menú y portada ya están armados
   if (navigator.onLine) sincronizar(true);
 }
 
@@ -9928,5 +9937,11 @@ sb.auth.onAuthStateChange((evento) => {
   // Respaldo por si el enlace llegó con otro formato y no se detectó al cargar.
   if (evento === 'PASSWORD_RECOVERY') window.__recuperacion = true;
 });
-arrancar();
+// Si algo falla al armar la app, se vuelve a la pantalla de entrada con el motivo
+// en vez de dejar la pantalla de carga para siempre.
+function falloAlArrancar(e) {
+  console.error('Falló el arranque:', e);
+  mostrarLogin('No se pudo abrir la app: ' + (e?.message || e) + '. Intenta de nuevo.');
+}
+arrancar().catch(falloAlArrancar);
 })();

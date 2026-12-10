@@ -99,6 +99,10 @@ a{color:var(--acento-ink)}
    pantalla completa incluso después de entrar. Todo va por clase. */
 .pantalla{display:none}
 .pantalla.activa{display:grid;min-height:100dvh;place-items:center;padding:24px}
+.carga{text-align:center;color:var(--ink-3);font-size:14px}
+.carga img{border-radius:18px;display:block;margin:0 auto 12px;animation:pulso 1.4s ease-in-out infinite}
+@keyframes pulso{50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.carga img{animation:none}}
 .login-caja{
   width:100%;max-width:380px;background:var(--surface);border:1px solid var(--line);
   border-radius:12px;padding:28px;box-shadow:var(--sombra);

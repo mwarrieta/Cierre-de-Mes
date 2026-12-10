@@ -631,10 +631,36 @@ function marcarNav() {
 const MODULOS = { cm: 'Cierre de Mes', bat: 'Baterías', adm: 'Administración' };
 const MOD_ELEGIBLES = ['cm', 'bat'];
 const enMovil = () => window.matchMedia('(max-width:899px)').matches;
+// En el celular la app queda en "modo terreno": solo lo que sirve para cargar
+// datos. Las secciones marcadas data-solo-pc se esconden (el CSS hace lo visual;
+// aquí se decide lo que además hay que recalcular). El rol manda igual: esto
+// nunca muestra algo que el permiso no permita, solo esconde de más.
+const verTodoMovil = () => sessionStorage.getItem('volta-ver-todo') === '1';
+const modoTerreno = () => enMovil() && !verTodoMovil();
+const vistaSoloPc = v => !!$$('#menu [data-vista]').find(b => b.dataset.vista === v)
+  ?.closest('[data-solo-pc]');
+
+function pintarVerTodo() {
+  const ver = verTodoMovil();
+  document.body.classList.toggle('ver-todo', ver);
+  const b = $('#btn-vertodo');
+  if (b) b.textContent = ver ? 'Ver solo lo de terreno' : 'Ver todas las secciones';
+}
+
+function alternarVerTodo() {
+  const ver = !verTodoMovil();
+  sessionStorage.setItem('volta-ver-todo', ver ? '1' : '0');
+  pintarVerTodo();
+  construirNavInferior();
+  // Al volver a terreno, si estabas parado en una sección de escritorio no te
+  // deja en una pantalla a la que ya no podrías volver.
+  if (!ver && modoTerreno() && vistaSoloPc(S.vista)) { ir('inicio'); return; }
+  render();
+}
 const modulosDisponibles = () => MOD_ELEGIBLES.filter(m =>
   $$(`#menu .menu-grupo[data-mod="${m}"]`).some(g => !g.hidden));
 const moduloInicio = m => m === 'bat' ? 'bat_estado' : m === 'adm' ? 'usuarios'
-  : (esSupervisor() ? 'consumos' : 'terreno');
+  : (esSupervisor() && !modoTerreno() ? 'consumos' : 'terreno');
 
 function moduloDeVista(v) {
   if (v === 'inicio') { const d = modulosDisponibles(); return d.length > 1 ? null : (d[0] || 'cm'); }
@@ -687,7 +713,7 @@ function abrirHojaModulos() {
 // Con una sola sección visible no hay nada que elegir y la barra no aparece.
 function construirNavInferior() {
   const grupos = $$('#menu .menu-grupo').filter(g => !g.hidden && !g.classList.contains('fuera')
-    && !(enMovil() && g.hasAttribute('data-solo-pc')));
+    && !(modoTerreno() && g.hasAttribute('data-solo-pc')));
   const nav = $('#navinf');
   ultimaVistaNav = null;
   nav.replaceChildren(...grupos.map(g => {
@@ -710,6 +736,8 @@ $('#hoja-cerrar').addEventListener('click', cerrarHoja);
 $('#chip-modulo').addEventListener('click', () => hojaGrupo === '__modulos' ? cerrarHoja() : abrirHojaModulos());
 $('#btn-admin').addEventListener('click', () => ir('usuarios'));
 $('#btn-admin-pie').addEventListener('click', () => ir('usuarios'));
+$('#btn-vertodo').addEventListener('click', alternarVerTodo);
+pintarVerTodo();
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { menuAbierto(false); cerrarHoja(); } });
 // Si la tablet se gira a horizontal con un panel abierto, se cierra.
 window.matchMedia('(min-width:900px)').addEventListener?.('change', e => {
@@ -1037,7 +1065,7 @@ function vistaInicio(c) {
     disp.length > 1 ? el('p', { class: 'ayuda', text: '¿Con qué vas a trabajar?' })
                     : el('p', { class: 'ayuda', text: 'Cierre de Mes · Lecturas de energía, agua y gas' }),
     disp.length > 1 ? el('div', { class: 'portada-mods' }, disp.map(k => TARJETAS[k]())) : null,
-    esAdmin() ? el('button', { type: 'button', class: 'btn link portada-admin', text: 'Administración', onclick: () => ir('usuarios') }) : null
+    esAdmin() ? el('button', { type: 'button', class: 'btn link portada-admin', 'data-solo-pc': '', text: 'Administración', onclick: () => ir('usuarios') }) : null
   ]));
 }
 

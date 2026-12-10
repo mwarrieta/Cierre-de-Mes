@@ -97,6 +97,17 @@ a{color:var(--acento-ink)}
 /* ---------- login ---------- */
 /* El selector por ID ganaba en especificidad y dejaba el login ocupando
    pantalla completa incluso después de entrar. Todo va por clase. */
+/* ------------------------------------------------- celular en modo terreno
+   El celular se usa en faena para cargar datos. Las secciones de escritorio
+   (revisión, informes, administración) se esconden por ancho de pantalla, no
+   por permiso: el rol sigue mandando. El botón "Ver todas las secciones" del
+   menú las destapa cuando hacen falta en terreno. */
+@media (max-width:899px){
+  body:not(.ver-todo) [data-solo-pc]{display:none!important}
+}
+@media (min-width:900px){ .solo-movil{display:none!important} }
+.menu-pie #btn-vertodo{color:var(--marca)}
+
 .pantalla{display:none}
 .pantalla.activa{display:grid;min-height:100dvh;place-items:center;padding:24px}
 /* Ojo: ya existe una clase .carga para los campos de carga de baterías, más abajo

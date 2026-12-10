@@ -73,7 +73,7 @@
     </div>
     <div class="estado">
       <span id="chip-conexion" class="chip">···</span>
-      <button class="icono" id="btn-admin" type="button" title="Administración" aria-label="Administración" hidden>
+      <button class="icono" id="btn-admin" data-solo-pc type="button" title="Administración" aria-label="Administración" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
       <button class="icono" id="btn-sync" title="Sincronizar" aria-label="Sincronizar">⟳</button>
@@ -92,7 +92,7 @@
     <div class="menu-grupo" data-mod="cm" data-grupo="terreno" data-corto="Terreno">
       <button class="grupo-cab" type="button" data-vista="terreno"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span class="grupo-nombre">Terreno</span></button>
     </div>
-    <div class="menu-grupo" data-mod="cm" data-grupo="revision" data-corto="Revisión" data-rol="supervisor">
+    <div class="menu-grupo" data-mod="cm" data-grupo="revision" data-solo-pc data-corto="Revisión" data-rol="supervisor">
       <button class="grupo-cab" type="button" aria-expanded="false" aria-controls="gi-revision">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg><span class="grupo-nombre">Revisión del mes</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
@@ -100,7 +100,7 @@
         <button data-vista="avisos" data-rol="supervisor">Avisos</button>
       </div></div>
     </div>
-    <div class="menu-grupo" data-mod="cm" data-grupo="informes" data-corto="Informes" data-rol="supervisor">
+    <div class="menu-grupo" data-mod="cm" data-grupo="informes" data-solo-pc data-corto="Informes" data-rol="supervisor">
       <button class="grupo-cab" type="button" aria-expanded="false" aria-controls="gi-informes">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 13h6M9 17h6"/></svg><span class="grupo-nombre">Informes</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
@@ -142,29 +142,30 @@
     <div class="menu-grupo" data-mod="bat" data-grupo="bat_stock" data-corto="Baterías" data-rol="baterias" hidden>
       <button class="grupo-cab" type="button" data-vista="bat_unidades"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg><span class="grupo-nombre">Inventario de baterías</span></button>
     </div>
-    <div class="menu-grupo" data-mod="bat" data-grupo="bat_inf" data-corto="Informes" data-rol="baterias" hidden>
+    <div class="menu-grupo" data-mod="bat" data-grupo="bat_inf" data-solo-pc data-corto="Informes" data-rol="baterias" hidden>
       <button class="grupo-cab" type="button" data-vista="bat_informes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 13h6M9 17h6"/></svg><span class="grupo-nombre">Informes</span></button>
     </div>
     <div class="menu-grupo" data-mod="bat" data-grupo="bat_etq" data-corto="Etiquetas" data-rol="baterias" hidden>
       <button class="grupo-cab" type="button" data-vista="bat_etiquetas"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg><span class="grupo-nombre">Etiquetas y números</span></button>
     </div>
-    <div class="menu-grupo" data-mod="adm" data-grupo="adm_usuarios" data-corto="Usuarios" data-rol="admin">
+    <div class="menu-grupo" data-mod="adm" data-grupo="adm_usuarios" data-solo-pc data-corto="Usuarios" data-rol="admin">
       <button class="grupo-cab" type="button" data-vista="usuarios"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M17 11a3 3 0 1 0 0-6M21.5 19c-.3-2.2-1.5-3.7-3.5-4.4"/></svg><span class="grupo-nombre">Usuarios</span></button>
     </div>
-    <div class="menu-grupo" data-mod="adm" data-grupo="adm_accesos" data-corto="Accesos" data-rol="admin">
+    <div class="menu-grupo" data-mod="adm" data-grupo="adm_accesos" data-solo-pc data-corto="Accesos" data-rol="admin">
       <button class="grupo-cab" type="button" data-vista="bat_accesos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg><span class="grupo-nombre">Accesos a Baterías</span></button>
     </div>
-    <div class="menu-grupo" data-mod="adm" data-grupo="adm_auditoria" data-corto="Auditoría" data-rol="admin">
+    <div class="menu-grupo" data-mod="adm" data-grupo="adm_auditoria" data-solo-pc data-corto="Auditoría" data-rol="admin">
       <button class="grupo-cab" type="button" data-vista="auditoria"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="grupo-nombre">Auditoría</span></button>
     </div>
-    <div class="menu-grupo" data-mod="adm" data-grupo="adm_sugerencias" data-corto="Sugerencias" data-rol="admin">
+    <div class="menu-grupo" data-mod="adm" data-grupo="adm_sugerencias" data-solo-pc data-corto="Sugerencias" data-rol="admin">
       <button class="grupo-cab" type="button" data-vista="sugerencias"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-4.6A8 8 0 0 1 13 4a8 8 0 0 1 8 8z"/><path d="M9 10.5h8M9 14h5"/></svg><span class="grupo-nombre">Sugerencias y fallas</span></button>
     </div>
     <hr>
     <div class="menu-pie">
       <span id="menu-usuario"></span>
       <span id="menu-version" class="menu-beta"></span>
-      <button id="btn-admin-pie" class="link" type="button" data-rol="admin">Administración</button>
+      <button id="btn-admin-pie" class="link" type="button" data-rol="admin" data-solo-pc>Administración</button>
+      <button id="btn-vertodo" class="link solo-movil" type="button"></button>
       <button data-vista="dispositivo" class="link">Este dispositivo</button>
       <button id="btn-clave" class="link">Cambiar mi contraseña</button>
       <button id="btn-salir" class="link">Cerrar sesión</button>

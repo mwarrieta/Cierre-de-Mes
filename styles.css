@@ -99,10 +99,13 @@ a{color:var(--acento-ink)}
    pantalla completa incluso después de entrar. Todo va por clase. */
 .pantalla{display:none}
 .pantalla.activa{display:grid;min-height:100dvh;place-items:center;padding:24px}
-.carga{text-align:center;color:var(--ink-3);font-size:14px}
-.carga img{border-radius:18px;display:block;margin:0 auto 12px;animation:pulso 1.4s ease-in-out infinite}
+/* Ojo: ya existe una clase .carga para los campos de carga de baterías, más abajo
+   en este archivo. Si esta pantalla usara ese mismo nombre, aquella regla la pisaría
+   y la pantalla de "Cargando…" quedaría visible para siempre. Por eso .pantalla-carga. */
+.pantalla-carga{text-align:center;color:var(--ink-3);font-size:14px}
+.pantalla-carga img{border-radius:18px;display:block;margin:0 auto 12px;animation:pulso 1.4s ease-in-out infinite}
 @keyframes pulso{50%{opacity:.55}}
-@media (prefers-reduced-motion:reduce){.carga img{animation:none}}
+@media (prefers-reduced-motion:reduce){.pantalla-carga img{animation:none}}
 .login-caja{
   width:100%;max-width:380px;background:var(--surface);border:1px solid var(--line);
   border-radius:12px;padding:28px;box-shadow:var(--sombra);

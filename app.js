@@ -9487,6 +9487,146 @@ async function reasignarMedidor(v, equipoId, zona) {
   if (navigator.onLine) sincronizar(true);
 }
 
+/* ---------------- búsqueda tolerante ----------------
+   Para encontrar un punto o una batería escribiendo lo que se recuerda:
+   "acf area 1", "ag01", "bat-2", "bateria 002". Ignora tildes, mayúsculas,
+   guiones y ceros a la izquierda, y perdona una o dos letras mal puestas en
+   las palabras largas. Los números nunca se "aproximan": BAT-002 no es BAT-003. */
+const sinTildes = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+// "ACF - Área 1" → [acf, area, 1] · "AG-01" → [ag, 01] · "bat002" → [bat, 002]
+function palabrasDe(s) {
+  return sinTildes(s).toLowerCase()
+    .replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z])/g, '$1 $2')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+}
+const sinCeros = w => /^\d+$/.test(w) ? w.replace(/^0+(?=\d)/, '') : w;
+// Distancia de edición (con letras intercambiadas contando como un solo error).
+function distancia(a, b) {
+  const n = a.length, m = b.length;
+  if (!n) return m; if (!m) return n;
+  const d = Array.from({ length: n + 1 }, (_, i) => [i, ...new Array(m).fill(0)]);
+  for (let j = 1; j <= m; j++) d[0][j] = j;
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    const c = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+      d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[n][m];
+}
+const toleranciaDe = n => n >= 7 ? 2 : n >= 4 ? 1 : 0;
+// Puntaje de una palabra buscada contra una palabra del texto (0 = no calza).
+function calzaPalabra(q, h, ultima) {
+  if (/\d/.test(q)) {
+    if (sinCeros(q) === sinCeros(h)) return 5;
+    if (ultima && h.startsWith(q)) return 3;                     // se está escribiendo "00…"
+    return 0;
+  }
+  if (q === h) return 5;
+  if (ultima && h.startsWith(q)) return 4;                      // se está escribiendo
+  if (q.length >= 4 && !/\d/.test(h)) {
+    const tol = toleranciaDe(q.length);
+    if (distancia(q, h) <= tol) return 2;
+    if (ultima && distancia(q, h.slice(0, q.length)) <= tol) return 1;
+  }
+  return 0;
+}
+// Un trozo escrito ("acf-area") debe aparecer como palabras seguidas y en orden.
+function calzaFrase(Q, H, cierra = true) {
+  let mejor = 0;
+  for (let i = 0; i + Q.length <= H.length; i++) {
+    let suma = 0;
+    for (let j = 0; j < Q.length; j++) {
+      const s = calzaPalabra(Q[j], H[i + j], cierra && j === Q.length - 1);
+      if (!s) { suma = 0; break; }
+      suma += s;
+    }
+    if (suma > mejor) mejor = suma;
+  }
+  return mejor;
+}
+const parecido = (q, h) => (/\d/.test(q) || /\d/.test(h))
+  ? (sinCeros(q) === sinCeros(h) ? 1 : 0)
+  : (h.startsWith(q) ? 0.9 : 1 - distancia(q, h) / Math.max(q.length, h.length));
+
+/* Filtra y ordena por parecido. textosDe(item) devuelve los textos donde buscar.
+   Si nada calza, devuelve los que más se parecen (aprox = true). */
+function buscarEn(items, textosDe, consulta) {
+  const trozos = String(consulta || '').trim().split(/\s+/).map(palabrasDe).filter(t => t.length);
+  if (!trozos.length) return { lista: items, aprox: false, activa: false };
+  const todas = trozos.flat();
+  const hallados = [];
+  const palabrasItems = items.map(it => palabrasDe([].concat(textosDe(it)).filter(Boolean).join(' ')));
+  items.forEach((it, i) => {
+    const H = palabrasItems[i];
+    let total = 0;
+    for (const t of trozos) { const s = calzaFrase(t, H); if (!s) return; total += s; }
+    if (trozos.length > 1 && calzaFrase(todas, H)) total += 4;    // todo junto y en orden
+    hallados.push({ it, s: total });
+  });
+  if (hallados.length)
+    return { lista: hallados.sort((x, y) => y.s - x.s).map(x => x.it), aprox: false, activa: true };
+  const cercanos = [];
+  items.forEach((it, i) => {
+    const H = palabrasItems[i];
+    const s = todas.reduce((t, q) => t + Math.max(0, ...H.map(h => parecido(q, h))), 0) / todas.length;
+    if (s >= 0.6) cercanos.push({ it, s });
+  });
+  return { lista: cercanos.sort((x, y) => y.s - x.s).slice(0, 8).map(x => x.it), aprox: true, activa: true };
+}
+
+// La caja de búsqueda: se crea una vez y avisa (con una pausa corta) cada vez que se escribe.
+function crearBuscador(alCambiar, placeholder) {
+  const caja = el('input', { type: 'search', placeholder, autocomplete: 'off', autocapitalize: 'off',
+    spellcheck: 'false', 'aria-label': 'Buscar' });
+  let t;
+  caja.addEventListener('input', () => { clearTimeout(t); t = setTimeout(alCambiar, 140); });
+  return { caja, valor: () => caja.value };
+}
+
+/* ---------------- copiar la imagen de una etiqueta ----------------
+   Un clic sobre la vista previa deja la imagen en el portapapeles, lista para
+   pegar en la plantilla de impresión. Si el navegador no deja copiar imágenes
+   (páginas sin HTTPS, navegadores viejos), se descarga el PNG. */
+async function copiarImagen(hacerLienzo, nombre) {
+  const blob = Promise.resolve().then(() => aBlob(hacerLienzo()));
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('sin portapapeles');
+    // La promesa va dentro del ClipboardItem: Safari exige pedir el permiso en el mismo gesto del clic.
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return 'copiada';
+  } catch (e) {
+    console.warn('No se pudo copiar la imagen:', e);
+    descargar(await blob, nombre.replace(/[^\w.-]+/g, '_') + '.png');
+    return 'descargada';
+  }
+}
+// Convierte una vista previa en un botón que copia su imagen. Con Mayús o Alt
+// copia la imagen alternativa (por ejemplo, el QR solo), si hay una.
+function hacerCopiable(nodo, hacerLienzo, nombre, alternativa = null) {
+  nodo.classList.add('copiable');
+  nodo.tabIndex = 0;
+  nodo.setAttribute('role', 'button');
+  nodo.title = alternativa
+    ? 'Clic: copiar la imagen · Mayús + clic: copiar solo el QR'
+    : 'Clic para copiar la imagen';
+  const accion = async ev => {
+    const alt = alternativa && (ev.shiftKey || ev.altKey);
+    const r = await copiarImagen(alt ? alternativa : hacerLienzo, nombre + (alt ? '_QR' : ''));
+    nodo.classList.add('copiada');
+    nodo.dataset.aviso = r === 'copiada' ? '✓ Copiada' : '⬇ Descargada';
+    setTimeout(() => nodo.classList.remove('copiada'), 1100);
+    toast(r === 'copiada'
+      ? `${alt ? 'QR' : 'Imagen'} de ${nombre} copiada: pégala en tu plantilla.`
+      : 'Este navegador no deja copiar imágenes: se descargó el PNG.', r !== 'copiada');
+  };
+  nodo.addEventListener('click', accion);
+  nodo.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); accion(ev); } });
+  return nodo;
+}
+const etiquetaCopiable = e => hacerCopiable(dibujarEtiqueta(e), () => lienzoEtiqueta(e), e.codigo,
+  () => lienzoQR(e.codigo, 560));
+
 /* ---------------- hoja de etiquetas imprimible ---------------- */
 async function vistaEtiquetas(c) {
   const selGrupo = el('select', {}, [el('option', { value: '', text: 'Todos los grupos' }),
@@ -9498,6 +9638,7 @@ async function vistaEtiquetas(c) {
     el('option', { value: 'equipo', text: 'Solo los medidores' })
   ]);
   const zona = el('div');
+  const buscador = crearBuscador(() => refrescar(), 'Buscar: ACF Área 1, ME-018, CM-P-11…');
 
   const refrescar = () => {
     const puntos = new Map();
@@ -9505,7 +9646,12 @@ async function vistaEtiquetas(c) {
       if (selGrupo.value && !(v.punto.grupos || []).includes(selGrupo.value)) continue;
       puntos.set(v.punto.id, v.punto);
     }
-    const lista = [...puntos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
+    let lista = [...puntos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
+    const consulta = buscador.valor().trim();
+    const busq = buscarEn(lista, p => [p.nombre, codigoPunto(p.id), (p.grupos || []).join(' '),
+      p.equipo?.tag, p.equipo?.equipo_id ? codigoEquipo(p.equipo.equipo_id) : '',
+      p.equipo?.marca, p.equipo?.modelo, p.equipo?.n_serie], consulta);
+    lista = busq.lista;
     const etiquetas = [];
     for (const p of lista) {
       // La etiqueta del PUNTO no menciona al medidor: el medidor se cambia y la
@@ -9522,9 +9668,17 @@ async function vistaEtiquetas(c) {
                                p.equipo.n_serie ? 'serie ' + p.equipo.n_serie : null]
                               .filter(Boolean).join(' · ') || 'Medidor', clase: 'equipo' });
     }
+    const tope = busq.activa ? 30 : 12;
     poner(zona,
+      busq.activa && busq.aprox
+        ? el('p', { class: 'banda warn', text: lista.length
+            ? `Nada coincide exacto con «${consulta}». Estos se parecen:`
+            : `Nada coincide con «${consulta}», ni parecido.` })
+        : null,
       el('p', { class: 'ayuda', text:
-        `${etiquetas.length} etiquetas · ${lista.length} puntos. Entran unas 21 por hoja A4 (3 por fila): ${Math.ceil(etiquetas.length / 21)} hojas aprox.` }),
+        `${etiquetas.length} etiquetas · ${lista.length} puntos` +
+        (busq.activa ? ' (solo los de la búsqueda: imprimir y descargar usan estos)' : '') +
+        `. Entran unas 21 por hoja A4 (3 por fila): ${Math.ceil(etiquetas.length / 21)} hojas aprox.` }),
       el('div', { class: 'fila' }, [
         el('button', { class: 'btn primario', disabled: !etiquetas.length || null,
           text: 'Imprimir las etiquetas', onclick: () => imprimirEtiquetas(etiquetas) }),
@@ -9532,9 +9686,12 @@ async function vistaEtiquetas(c) {
           text: 'Descargar los QR como imágenes', onclick: e => descargarQR(etiquetas, e.target) })
       ]),
       el('p', { class: 'ayuda', id: 'qr-paso' }),
-      el('div', { class: 'etiquetas vista-previa' }, etiquetas.slice(0, 12).map(dibujarEtiqueta)),
-      etiquetas.length > 12 ? el('p', { class: 'ayuda', text:
-        `Vista previa de 12 de ${etiquetas.length}; se imprimen todas, 24 por hoja.` }) : null
+      etiquetas.length ? el('p', { class: 'ayuda', text:
+        'Clic en una etiqueta para copiar su imagen y pegarla en tu plantilla. Con Mayús + clic se copia solo el QR.' }) : null,
+      el('div', { class: 'etiquetas vista-previa' }, etiquetas.slice(0, tope).map(etiquetaCopiable)),
+      etiquetas.length > tope ? el('p', { class: 'ayuda', text:
+        `Vista previa de ${tope} de ${etiquetas.length}; se imprimen todas, 24 por hoja.` +
+        (busq.activa ? '' : ' Para ver una en particular, búscala arriba.') }) : null
     );
   };
   for (const s of [selGrupo, cuales]) s.addEventListener('change', refrescar);
@@ -9548,6 +9705,7 @@ async function vistaEtiquetas(c) {
       el('label', { class: 'crece', text: 'Grupo' }, [selGrupo]),
       el('label', { class: 'crece', text: 'Qué imprimir' }, [cuales])
     ]),
+    el('label', { class: 'seccion', text: 'Buscar un punto o medidor' }, [buscador.caja]),
     zona);
   refrescar();
 }
@@ -9756,7 +9914,8 @@ async function revisarVersion() {
 // Lo que usan los módulos que viven en otros archivos (baterias.js).
 window.APP = { S, sb, DB, el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num,
   imprimirHoja, descargar, abrirVisorFoto, cargarScript,
-  escanear, imprimirEtiquetas, descargarQR, dibujarEtiqueta, esAdmin, esSupervisor };
+  escanear, imprimirEtiquetas, descargarQR, dibujarEtiqueta, esAdmin, esSupervisor,
+  buscarEn, crearBuscador, hacerCopiable, etiquetaCopiable, aBlob };
 
 sb.auth.onAuthStateChange((evento) => {
   if (evento === 'SIGNED_OUT') location.reload();

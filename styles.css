@@ -550,6 +550,15 @@ table.planilla td.total{font-weight:700}
 .etiqueta.equipo{border-style:solid}
 .etiqueta .pie{font-size:10px;color:var(--ink-3);overflow-wrap:anywhere}
 .vista-previa{max-width:900px}
+/* vistas previas que copian su imagen con un clic */
+.copiable{cursor:copy;position:relative;transition:box-shadow .12s,transform .12s}
+.copiable:hover,.copiable:focus-visible{box-shadow:0 0 0 3px var(--acento);outline:none}
+.copiable:active{transform:scale(.985)}
+.copiable.copiada{box-shadow:0 0 0 3px var(--ok)}
+.copiable.copiada::after{content:attr(data-aviso);position:absolute;right:6px;top:6px;
+  background:var(--ok);color:#fff;font:700 12px/1 system-ui,sans-serif;padding:5px 8px;border-radius:999px;
+  pointer-events:none}
+@media print{.copiable{box-shadow:none!important;cursor:auto}.copiable::after{content:none!important}}
 @media (max-width:820px){ .etiquetas{grid-template-columns:1fr} }
 
 /* ---------- informe imprimible: planilla en blanco y negro ---------- */

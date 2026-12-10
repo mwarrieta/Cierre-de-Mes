@@ -2308,7 +2308,8 @@ async function etiquetasDe(ids) {
   const etq = (data || []).map(etiquetaDeUnidad);
   modal(etq.length === 1 ? `Etiqueta de ${data[0].tag}` : `${etq.length} etiquetas`, [
     el('p', { class: 'ayuda', text: 'Se pega en la batería. Imprímela a 2,5 cm de lado o más y protégela con cinta transparente.' }),
-    el('div', { class: 'etiquetas vista-previa' }, etq.map(A.dibujarEtiqueta)),
+    el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen. Mayús + clic copia solo el QR.' }),
+    el('div', { class: 'etiquetas vista-previa' }, etq.map(A.etiquetaCopiable)),
     el('div', { class: 'fila', style: 'margin-top:14px' }, [
       el('button', { class: 'btn primario', text: 'Imprimir', onclick: () => A.imprimirEtiquetas(etq) }),
       el('button', { class: 'btn', text: 'Descargar como imágenes', onclick: e => A.descargarQR(etq, e.target) })
@@ -2332,14 +2333,27 @@ async function vistaEtiquetasBat(c) {
   // ---- pestaña 1: los números del rack
   const selSis = selectDe(Object.fromEntries(conBanco.map(s => [s.id, `${s.tag} · ${s.nombre}`])), conBanco[0]?.id ?? '', conBanco.length ? null : '— sin equipos —');
   const prevPos = el('div');
+  const buscaRack = A.crearBuscador(() => pintarRack(), 'Buscar: UPS-001, posición 5, BAT-007…');
+  // Para encontrar en qué posición está una batería: el rótulo no la nombra (esa cambia),
+  // pero la búsqueda sí la conoce.
+  const tagEnPos = new Map(unis.filter(u => u.baja === null && u.posicion_id != null).map(u => [u.posicion_id, u.tag]));
   const pintarRack = () => {
     const s = conBanco.find(x => String(x.id) === selSis.value);
     if (!s) return poner(prevPos, el('p', { class: 'vacio', text: 'Todavía no hay equipos con banco cargado.' }));
-    const nums = s.bancos.flatMap(b => b.posiciones.map(p => ({ p, b, total: b.posiciones.length })));
+    const todos = s.bancos.flatMap(b => b.posiciones.map(p => ({ p, b, total: b.posiciones.length })));
+    const consulta = buscaRack.valor().trim();
+    const busq = A.buscarEn(todos, x => [s.tag, s.nombre, x.b.nombre, x.p.tag, 'posicion', String(x.p.orden),
+      x.b.n_paralelo > 1 ? `cadena ${x.p.cadena} lugar ${x.p.lugar}` : '', tagEnPos.get(x.p.id)], consulta);
+    const nums = busq.lista;
     poner(prevPos,
-      el('p', { class: 'ayuda', text: `${nums.length} rótulos. Pégalos en el estante, en el orden en que vas a medir: el tester graba la lectura 001 en la posición 1.` }),
-      el('div', { class: 'bat-rotulos' }, nums.map(x => rotuloPosicion(x.p, x.b, s, x.total))),
-      el('button', { class: 'btn primario', style: 'margin-top:14px', text: 'Imprimir los rótulos',
+      busq.activa && busq.aprox
+        ? el('p', { class: 'banda warn', text: nums.length ? `Nada coincide exacto con «${consulta}». Estos se parecen:` : `Nada coincide con «${consulta}», ni parecido.` })
+        : null,
+      el('p', { class: 'ayuda', text: `${nums.length} rótulo${nums.length === 1 ? '' : 's'}${busq.activa ? ' (los de la búsqueda; imprimir usa estos)' : ''}. Pégalos en el estante, en el orden en que vas a medir: el tester graba la lectura 001 en la posición 1.` }),
+      nums.length ? el('p', { class: 'ayuda', text: 'Clic en un rótulo para copiar su imagen y pegarla en tu plantilla.' }) : null,
+      el('div', { class: 'bat-rotulos' }, nums.map(x => A.hacerCopiable(rotuloPosicion(x.p, x.b, s, x.total),
+        () => lienzoRotulo(x.p, x.b, s, x.total), `${s.tag}_posicion_${x.p.orden}`))),
+      el('button', { class: 'btn primario', style: 'margin-top:14px', disabled: !nums.length || null, text: 'Imprimir los rótulos',
         onclick: () => A.imprimirHoja(el('div', { class: 'hoja-etiquetas' }, [
           el('div', { class: 'bat-rotulos' }, nums.map(x => rotuloPosicion(x.p, x.b, s, x.total)))])) }));
   };
@@ -2348,10 +2362,19 @@ async function vistaEtiquetasBat(c) {
   // ---- pestaña 2: los QR de las baterías
   const selEst = selectDe({ todas: 'Todas', taller: 'Solo las del taller', instalada: 'Solo las instaladas' }, 'todas');
   const prevBat = el('div');
+  const buscaBat = A.crearBuscador(() => pintarBat(), 'Buscar: BAT-002, serie, marca, UPS-001…');
   const pintarBat = () => {
-    const vis = unis.filter(u => u.baja === null && (selEst.value === 'todas' || u.estado === selEst.value));
+    const base = unis.filter(u => u.baja === null && (selEst.value === 'todas' || u.estado === selEst.value));
+    const consulta = buscaBat.valor().trim();
+    const busq = A.buscarEn(base, u => [u.tag, codigoUnidad(u.id), u.n_serie, u.marca, u.modelo, u.ubicacion,
+      u.sistema_tag, u.sistema_nombre, u.banco_nombre, u.posicion_tag, u.estado], consulta);
+    const vis = busq.lista;
     const etq = vis.map(etiquetaDeUnidad);
+    const tope = busq.activa ? 30 : 6;
     poner(prevBat,
+      busq.activa && busq.aprox
+        ? el('p', { class: 'banda warn', text: etq.length ? `Nada coincide exacto con «${consulta}». Estas se parecen:` : `Nada coincide con «${consulta}», ni parecido.` })
+        : null,
       el('div', { class: 'fila' }, [
         el('div', { class: 'bat-campo-corto' }, [campo('Cuáles', selEst)]),
         el('button', { class: 'btn primario', style: 'align-self:flex-end', disabled: !etq.length || null,
@@ -2361,10 +2384,11 @@ async function vistaEtiquetasBat(c) {
       ]),
       el('p', { class: 'ayuda', id: 'qr-paso' }),
       el('p', { class: 'ayuda', text: etq.length
-        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'} · entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.`
+        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'}${busq.activa ? ' (las de la búsqueda; imprimir y descargar usan estas)' : ''} · entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.`
         : 'Ninguna batería con ese filtro.' }),
-      el('div', { class: 'etiquetas vista-previa' }, etq.slice(0, 6).map(A.dibujarEtiqueta)),
-      etq.length > 6 ? el('p', { class: 'ayuda', text: `Vista previa de 6 de ${etq.length}; se imprimen todas.` }) : null);
+      etq.length ? el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen y pegarla en tu plantilla. Con Mayús + clic se copia solo el QR.' }) : null,
+      el('div', { class: 'etiquetas vista-previa' }, etq.slice(0, tope).map(A.etiquetaCopiable)),
+      etq.length > tope ? el('p', { class: 'ayuda', text: `Vista previa de ${tope} de ${etq.length}; se imprimen todas.${busq.activa ? '' : ' Para ver una en particular, búscala arriba.'}` }) : null);
   };
   selEst.addEventListener('change', pintarBat);
 
@@ -2375,17 +2399,65 @@ async function vistaEtiquetasBat(c) {
     if (tab === 'rack') {
       poner(panel,
         el('p', { class: 'ayuda', text: 'Van pegados en el estante, no en la batería. Dicen qué posición es y en qué orden se mide. No nombran a la batería que está puesta hoy, porque esa cambia y el rótulo quedaría mintiendo.' }),
-        conBanco.length ? el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]) : null, prevPos);
+        conBanco.length ? el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]) : null,
+        conBanco.length ? campo('Buscar posición o batería', buscaRack.caja) : null, prevPos);
       pintarRack();
     } else {
       poner(panel,
         el('p', { class: 'ayuda', text: 'Una por batería, con su código. Se pega apenas llega al taller y la acompaña toda su vida: al rack, a otro equipo o a la baja. Escanéala desde Inventario para ver su historia.' }),
-        prevBat);
+        campo('Buscar una batería', buscaBat.caja), prevBat);
       pintarBat();
     }
   };
   poner(zona, cual, panel);
   pintar();
+}
+
+/* La imagen del rótulo (PNG) que se copia con un clic: el mismo diseño de la vista previa,
+   dibujado en un canvas porque copiar un trozo de pantalla no da la misma imagen en todos
+   los navegadores. 1260 x 450 px. */
+function lienzoRotulo(p, b, s, total) {
+  const W = 1260, H = 450, B = 8, R = 30, NUM = 420;
+  const FUENTE = 'system-ui, "Segoe UI", Arial, sans-serif';
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d');
+  const marco = () => {
+    cx.beginPath(); cx.moveTo(B / 2 + R, B / 2);
+    cx.arcTo(W - B / 2, B / 2, W - B / 2, H - B / 2, R); cx.arcTo(W - B / 2, H - B / 2, B / 2, H - B / 2, R);
+    cx.arcTo(B / 2, H - B / 2, B / 2, B / 2, R); cx.arcTo(B / 2, B / 2, W - B / 2, B / 2, R); cx.closePath();
+  };
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+  cx.save(); marco(); cx.clip();
+  cx.fillStyle = '#000'; cx.fillRect(0, 0, NUM, H);
+  cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.textBaseline = 'alphabetic';
+  cx.font = `700 38px ${FUENTE}`; cx.fillText('POSICIÓN', NUM / 2, 92);
+  const num = String(p.orden);
+  const tam = num.length <= 2 ? 250 : num.length === 3 ? 190 : 140;
+  cx.font = `800 ${tam}px ${FUENTE}`; cx.fillText(num, NUM / 2, 92 + 40 + tam * 0.78);
+  cx.font = `600 42px ${FUENTE}`; cx.fillText(`de ${total}`, NUM / 2, H - 38);
+  cx.restore();
+  // texto de la derecha: se achica lo que haga falta para que entre
+  const x0 = NUM + 50, ancho = W - x0 - 50;
+  const lineas = [[s.tag, 800, 96, '#000'],
+    [s.bancos.length > 1 ? b.nombre : (s.nombre || ''), 500, 54, '#333'],
+    b.n_paralelo > 1 ? [`cadena ${p.cadena} · lugar ${p.lugar}`, 500, 54, '#333'] : null,
+    [p.tag, 500, 40, '#777']].filter(l => l && l[0]);
+  const ajustadas = lineas.map(([t, peso, tamMax, color]) => {
+    let t2 = tamMax;
+    cx.textAlign = 'left';
+    for (; t2 > 22; t2 -= 2) { cx.font = `${peso} ${t2}px ${FUENTE}`; if (cx.measureText(t).width <= ancho) break; }
+    return { t, peso, tam: t2, color };
+  });
+  const alto = ajustadas.reduce((h, l) => h + l.tam * 1.25, 0);
+  let y = (H - alto) / 2;
+  cx.textAlign = 'left';
+  for (const l of ajustadas) {
+    y += l.tam * 1.0;
+    cx.font = `${l.peso} ${l.tam}px ${FUENTE}`; cx.fillStyle = l.color; cx.fillText(l.t, x0, y);
+    y += l.tam * 0.25;
+  }
+  cx.lineWidth = B; cx.strokeStyle = '#000'; marco(); cx.stroke();
+  return cv;
 }
 
 /* El rótulo del rack: lo que se lee de lejos es el número de posición. */

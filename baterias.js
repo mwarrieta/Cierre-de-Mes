@@ -1689,7 +1689,7 @@ async function informeSesion(ctx, urlFotos, conclusionTxt) {
       el('div', { class: 'bat-inf-rejilla' }, imgs.filter(Boolean).map(src => el('img', { src })))]) : null,
     el('div', { class: 'pie-informe' }, [
       ...(ses.archivos || []).map(a => el('p', { text: `Respaldo: ${a.nombre} · SHA-256 ${a.sha256}` })),
-      el('p', { text: 'Generado con Baterías · Cierre de Mes. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.' })
+      el('p', { text: 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.' })
     ]),
     el('table', { class: 'bat-firmas' }, [el('tbody', {}, [el('tr', {}, [
       el('td', { html: `${esc(ses.tecnico || '')}<br><small>Realizó</small>` }), el('td', { html: '<br><small>Revisó</small>' })])])])
@@ -1832,10 +1832,10 @@ async function vistaAccesos(c) {
    12b · LAS BATERÍAS COMO ACTIVO
    Una batería no es una parte del UPS: es un objeto con vida propia que
    entra al taller, se instala en una posición, se retira y se da de baja.
-   Por eso lleva su propio código (CM-B-…) pegado encima: ese código viaja
+   Por eso lleva su propio código (BTR-…) pegado encima: ese código viaja
    con ella. El número de posición, en cambio, se queda en el rack.
    =================================================================== */
-const codigoUnidad = id => 'CM-B-' + id;
+const codigoUnidad = id => 'BTR-' + id;   // las primeras etiquetas decían CM-B-<id>: se siguen leyendo
 const EST_UNI = { taller: ['En el taller', 'neutro'], instalada: ['Instalada', 'ok'], baja: ['De baja', 'bad'] };
 const pillUni = u => el('span', { class: 'pill ' + (EST_UNI[u.estado]?.[1] || 'neutro'), text: EST_UNI[u.estado]?.[0] || u.estado });
 
@@ -2016,11 +2016,11 @@ function abrirUnidad(id) { st.unidadId = id; ir('bat_unidad'); }
 async function escanearBateria() {
   const txt = await A.escanear('Escanear una batería');
   if (!txt) return;
-  const m = String(txt).trim().toUpperCase().match(/CM-B-(\d+)/);
+  const m = String(txt).trim().toUpperCase().match(/(?:BTR|CM-B)-(\d+)/);
   if (!m) {
     return toast(/CM-[PE]-/.test(String(txt).toUpperCase())
-      ? 'Ese es el código de un punto o un medidor de Cierre de Mes, no de una batería.'
-      : 'Ese código no es de una batería. Los nuestros empiezan por CM-B-.', true);
+      ? 'Ese es el código de un punto o un medidor de lecturas, no de una batería.'
+      : 'Ese código no es de una batería. Los nuestros empiezan por BTR-.', true);
   }
   abrirCodigo(Number(m[1]));
 }
@@ -2285,13 +2285,13 @@ function retirarPosicion(posicionId, u, alTerminar) {
    12c · ETIQUETAS
    Dos cosas distintas y por eso dos etiquetas, igual que el punto y el
    medidor de Cierre de Mes:
-     · la BATERÍA lleva su QR (CM-B-…) pegado encima y se lo lleva puesto
+     · la BATERÍA lleva su QR (BTR-…) pegado encima y se lo lleva puesto
        al taller, a otro equipo o a la chatarra;
      · la POSICIÓN lleva solo su número, pegado en el rack. No se mueve
        nunca, así que no necesita QR ni nombrar a la batería que tiene hoy.
    =================================================================== */
 const LEEME_BAT =
-  'El QR de cada batería (CM-B-…) se pega en la batería y la acompaña toda su vida:\n' +
+  'El QR de cada batería (BTR-…) se pega en la batería y la acompaña toda su vida:\n' +
   'al taller, a otro equipo o a la baja. Escanéalo desde la app para ver su historia.\n' +
   'El número de posición se pega en el rack, no en la batería: la posición no se mueve.\n\n';
 

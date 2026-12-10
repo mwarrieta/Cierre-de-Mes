@@ -1,4 +1,6 @@
-# Cierre de Mes
+# Volta
+
+> Antes se llamaba «Cierre de Mes». Hoy ese es uno de sus módulos (lecturas mensuales); el repositorio, la dirección web y el esquema `cierre_mes` de la base conservan el nombre antiguo a propósito, para no romper las apps instaladas ni los datos.
 
 PWA para tomar las lecturas mensuales de energía, agua y gas en terreno, validarlas,
 sacar los informes y descargar la planilla anual en Excel. Funciona sin señal y

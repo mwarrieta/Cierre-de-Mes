@@ -1,7 +1,7 @@
 {
-  "name": "Cierre de Mes",
-  "short_name": "Cierre",
-  "description": "Lecturas de energía, agua y gas en terreno",
+  "name": "Volta",
+  "short_name": "Volta",
+  "description": "Datos de electricidad e instrumentación: lecturas en terreno, baterías e informes",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

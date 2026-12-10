@@ -1,9 +1,9 @@
 // ---------------------------------------------------------------------------
-// Configuración · Cierre de Mes
+// Configuración · Volta
 // Si algún día cambias de proyecto Supabase, este es el único archivo a tocar.
 // ---------------------------------------------------------------------------
 window.CONFIG = {
-  VERSION: '2026-12-10.1',   // debe coincidir con version.json
+  VERSION: '2026-12-10.2',   // debe coincidir con version.json
   SUPABASE_URL: 'https://ofqnxkibomxibuhdxzvj.supabase.co',
   SUPABASE_KEY: 'sb_publishable_pmRoAg80tAuGNTfCrqvkjg_CHvmB60w',
   SCHEMA: 'cierre_mes',

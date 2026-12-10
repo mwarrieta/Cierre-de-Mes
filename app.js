@@ -1,5 +1,5 @@
 /* ===================================================================
-   app.js · Cierre de Mes
+   app.js · Volta
    Dos interfaces sobre la misma base: Terreno (móvil) y Consola (PC).
    =================================================================== */
 (function () {
@@ -301,7 +301,7 @@ $('#btn-olvide').addEventListener('click', () => {
     }
     // Mismo mensaje exista o no la cuenta: no se revela qué correos están registrados.
     modal('Revisa tu correo', el('div', {}, [
-      el('p', { text: `Si ${c} tiene cuenta en Cierre de Mes, te llegará un correo con un enlace para crear una contraseña nueva.` }),
+      el('p', { text: `Si ${c} tiene cuenta en Volta, te llegará un correo con un enlace para crear una contraseña nueva.` }),
       el('p', { class: 'ayuda', text: 'Ábrelo en este mismo teléfono o computador. El enlace sirve una sola vez y vence en una hora. Si no llega en unos minutos, revisa la carpeta de spam.' }),
       el('button', { class: 'btn grande', text: 'Entendido', onclick: cerrarModal })
     ]));
@@ -381,7 +381,7 @@ async function arrancar() {
     else if (error && DB.esErrorDeRed(error) && guardado && guardado.id === quien.user.id) {
       perfil = guardado; S.sinConexionAlAbrir = true;           // señal mala: se abre con lo guardado
     } else {
-      $('#login-error').textContent = 'Tu cuenta existe pero no está dada de alta en Cierre de Mes. Pídele a un administrador que te agregue.';
+      $('#login-error').textContent = 'Tu cuenta existe pero no está dada de alta en Volta. Pídele a un administrador que te agregue.';
       $('#login-error').hidden = false;
       await sb.auth.signOut();
       return;
@@ -4868,7 +4868,7 @@ async function descargarPlanilla(desde, hasta, filtros = {}) {
   const grupoTxt = filtros.grupo || 'Todos los grupos';
   const nPuntos = new Set(cons.map(c => c.punto_id)).size;
   const portada = [
-    [{ v: 'Cierre de Mes · Informe de consumos', fuente: 'nota' }],
+    [{ v: 'Volta · Informe de consumos', fuente: 'nota' }],
     [{ v: grupoTxt, fuente: 'grande' }],
     [{ v: rango.replace(/^./, c => c.toUpperCase()), fuente: 'titulo' }],
     [],
@@ -4882,7 +4882,7 @@ async function descargarPlanilla(desde, hasta, filtros = {}) {
     [{ v: 'Lecturas', fuente: 'b' }, 'Cada lectura tomada en terreno, con fecha y autor.'],
     [{ v: 'Avisos', fuente: 'b' }, 'Avisos de los puntos de este informe.'],
     [],
-    [{ v: `Generado con la app Cierre de Mes (versión ${C.VERSION || '—'}, beta).`, fuente: 'nota' }]
+    [{ v: `Generado con la app Volta (versión ${C.VERSION || '—'}, beta).`, fuente: 'nota' }]
   ];
   const hojas = [
     { nombre: nombreHoja('Portada', usados), filas: portada, portada: true, anchos: [22, 70], encabezado: grupoTxt },
@@ -5194,7 +5194,7 @@ async function pdfAvisosPendientes(grupo = '') {
     ]),
     el('div', { class: 'pie-informe' }, [
       el('p', { text: 'Avisos sin resolver (abiertos o en gestión) a la fecha de emisión, ordenados por ' +
-        'severidad y antigüedad. El N.º identifica el aviso en la app Cierre de Mes.' })
+        'severidad y antigüedad. El N.º identifica el aviso en la app Volta.' })
     ])
   ]);
 
@@ -8034,7 +8034,7 @@ async function excelGeneracion(datos, F, paso, opts = {}) {
 
   const hojas = [
     { nombre: 'Portada', portada: true, anchos: [24, 70], encabezado: 'Casa de Fuerza', filas: [
-      [{ v: 'Cierre de Mes · Casa de Fuerza', fuente: 'nota' }], [{ v: 'Informe de generación', fuente: 'grande' }],
+      [{ v: 'Volta · Casa de Fuerza', fuente: 'nota' }], [{ v: 'Informe de generación', fuente: 'grande' }],
       [{ v: `${sel} · ${rango}`, fuente: 'titulo' }], [],
       [{ v: 'Generado', fuente: 'b' }, fechaHoraCL(new Date().toISOString())], [{ v: 'Por', fuente: 'b' }, S.usuario.nombre], [],
       [{ v: 'Contenido', fuente: 'titulo' }],
@@ -8573,7 +8573,7 @@ function imprimirFichaGenerador(g, filas, ingreso, devol, autor) {
         tdx(r.factor != null ? num(r.factor) + '%' : '—', 1), tdx(r.litros != null ? num(r.litros) : '—', 1),
         tdx(r.lPorKwh != null ? num(r.lPorKwh, 3) : '—', 1), tdx(autor(r.toma))])))
     ]),
-    el('div', { class: 'pie-informe' }, [el('p', { text: 'Generado con la app Cierre de Mes (beta).' })])
+    el('div', { class: 'pie-informe' }, [el('p', { text: 'Generado con la app Volta (beta).' })])
   ]);
   imprimirHoja(hoja, false);
 }
@@ -8609,7 +8609,7 @@ async function respaldoCF(mes, d, paso) {
   const nm = nombrePeriodo(mes);
   const hojas = [
     { nombre: 'Portada', portada: true, anchos: [24, 70], encabezado: 'Casa de Fuerza', filas: [
-      [{ v: 'Cierre de Mes · Casa de Fuerza', fuente: 'nota' }], [{ v: 'Generadores', fuente: 'grande' }],
+      [{ v: 'Volta · Casa de Fuerza', fuente: 'nota' }], [{ v: 'Generadores', fuente: 'grande' }],
       [{ v: nm.replace(/^./, c => c.toUpperCase()) + ` · toma del ${fechaCorta(toma)}`, fuente: 'titulo' }], [],
       [{ v: 'Generado', fuente: 'b' }, fecha(new Date().toISOString())], [{ v: 'Por', fuente: 'b' }, S.usuario.nombre], [],
       [{ v: 'Contenido', fuente: 'titulo' }],
@@ -9266,7 +9266,10 @@ function anularRecarga(r) {
    distintas: el punto se queda, el equipo se cambia.
      CM-P-<id>  · punto de medición  (etiqueta pegada en la estructura)
      CM-E-<id>  · equipo / medidor   (etiqueta pegada en el instrumento)
-     CM-B-<id>  · batería            (etiqueta pegada en la batería, módulo Baterías)
+     BTR-<id>   · batería            (etiqueta pegada en la batería, módulo Baterías)
+                  (las primeras etiquetas llevaban CM-B-<id>: se siguen leyendo igual)
+   El prefijo de un tipo de activo NO lleva el nombre de la app: las etiquetas viven años
+   pegadas y el nombre de la app puede cambiar (ya pasó: de Cierre de Mes a Volta).
    Se escanean por separado: primero dónde estoy, después con qué mido.
    Una sola foto con los dos códigos suena cómodo, pero obliga a pegarlos
    juntos y a acertar el encuadre; y si el medidor se cambia, la etiqueta
@@ -9274,13 +9277,16 @@ function anularRecarga(r) {
    =================================================================== */
 const codigoPunto  = id => 'CM-P-' + id;
 const codigoEquipo = id => 'CM-E-' + id;
-const codigoBateria = id => 'CM-B-' + id;
+const codigoBateria = id => 'BTR-' + id;
 
 function leerCodigo(txt) {
   if (!txt) return null;
-  const m = String(txt).trim().toUpperCase().match(/CM-([PEB])-(\d+)/);
+  const t = String(txt).trim().toUpperCase();
+  const b = t.match(/(?:BTR|CM-B)-(\d+)/);              // BTR-13 · y el antiguo CM-B-13
+  if (b) return { clase: 'bateria', id: Number(b[1]) };
+  const m = t.match(/CM-([PE])-(\d+)/);
   if (!m) return null;
-  return { clase: { P: 'punto', E: 'equipo', B: 'bateria' }[m[1]], id: Number(m[2]) };
+  return { clase: { P: 'punto', E: 'equipo' }[m[1]], id: Number(m[2]) };
 }
 
 // Android lee QR de forma nativa. iOS no: ahí se carga jsQR, que pesa y
@@ -9390,7 +9396,7 @@ function escanear(titulo = 'Escanear código') {
 // Del código al punto: acepta el del punto y el del medidor.
 function resolverCodigo(codigo) {
   const c = leerCodigo(codigo);
-  if (!c) return { error: 'Ese código no es de Cierre de Mes. Los nuestros empiezan por CM-P-, CM-E- o CM-B-.' };
+  if (!c) return { error: 'Ese código no es de Volta. Los nuestros empiezan por CM-P-, CM-E- o BTR-.' };
   if (c.clase === 'bateria') return { error: 'Ese es el código de una batería; se escanea desde el módulo Baterías.' };
 
   if (c.clase === 'punto') {
@@ -9428,7 +9434,7 @@ async function verificarMedidor(v, zona) {
   const txt = await escanear('Escanear el medidor');
   if (!txt) return;
   const c = leerCodigo(txt);
-  if (!c) return toast('Ese código no es de Cierre de Mes.', true);
+  if (!c) return toast('Ese código no es de Volta.', true);
   if (c.clase === 'punto') {
     return decir(el('p', { class: 'banda warn', text:
       'Ese es el código del punto, no el del medidor. El del medidor va pegado en el instrumento y empieza por CM-E-.' }));

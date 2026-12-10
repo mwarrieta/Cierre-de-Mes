@@ -258,7 +258,7 @@ ${h.tabla || h.portada ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}
 ${cols}<sheetData>${xml.join('')}</sheetData>
 ${h.tabla || h.portada ? '<pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' : ''}${
   // al imprimir, cada hoja lleva arriba el grupo y la hoja, y abajo el número de página
-  h.encabezado ? `<headerFooter><oddHeader>${xmlEsc('&L&"Calibri,Bold"' + h.encabezado.replace(/&/g, '&&') + '&R&A')}</oddHeader><oddFooter>${xmlEsc('&LCierre de Mes&RPágina &P de &N')}</oddFooter></headerFooter>` : ''}
+  h.encabezado ? `<headerFooter><oddHeader>${xmlEsc('&L&"Calibri,Bold"' + h.encabezado.replace(/&/g, '&&') + '&R&A')}</oddHeader><oddFooter>${xmlEsc('&LVolta&RPágina &P de &N')}</oddFooter></headerFooter>` : ''}
 ${dibujoXml ? '<drawing r:id="rIdD"/>' : ''}${tablaXml ? '<tableParts count="1"><tablePart r:id="rIdT"/></tableParts>' : ''}</worksheet>`;
   return { hoja, rels, tablaXml, dibujoXml, graficoXml };
 }

@@ -326,6 +326,9 @@ const nombreInforme = (...partes) => partes.filter(Boolean).join(' ')
 
 const hoyISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const pctTxt = x => x === null || x === undefined ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))} %`;
+// En el informe impreso el estado va en texto de color, no en pastilla: una
+// pastilla con fondo se pierde si la impresora no imprime fondos.
+const estadoInf = estado => el('b', { class: 'est-' + (ESTADO_CLASE[estado] || 'neutro'), text: ESTADO_TXT[estado] || estado });
 const pill = (estado, txt) => el('span', { class: 'pill ' + (ESTADO_CLASE[estado] || 'neutro'), text: txt || ESTADO_TXT[estado] || estado });
 // desde puede venir como día suelto ('2025-01-12') o con hora: las
 // instalaciones ahora guardan el momento del cambio, no solo el día.
@@ -343,6 +346,11 @@ const edadTxt = desde => desde ? lapsoTxt(Math.floor((Date.now() - aFecha(desde)
 // mismo día en los dos extremos → la hora es lo único que los distingue
 const fMomento = (iso, otro) => (otro && fFecha(iso) === fFecha(otro)) ? fFechaHora(iso) : fFecha(iso);
 const duracionTxt = (desde, hasta) => lapsoTxt(Math.round((new Date(hasta) - aFecha(desde)) / 86400e3));
+/* Un equipo con un solo banco no necesita numerarlo: decir "Banco 1" al lado
+   de la tabla "bancos que ha tenido este equipo" confunde dos cosas distintas
+   (el rack, que no cambia, y los juegos de baterías, que se reemplazan). */
+const nombreBanco = (sis, b) => (sis?.bancos?.length === 1 && /^Banco 1$/i.test(b.nombre || ''))
+  ? 'Banco de baterías' : (b.nombre || 'Banco');
 const descripcionBanco = b => [
   banco.config(b), b.v_unidad ? `${n1(b.v_unidad)} V` : null, b.ah_unidad ? `${n1(b.ah_unidad)} Ah por batería` : null
 ].filter(Boolean).join(' · ');
@@ -587,11 +595,14 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
     }
   });
   const conDatos = series.filter(s => s.puntos.length);
-  const nota = N > 1 ? `Las mediciones van repartidas parejo, no a escala de tiempo: cada ranura es una visita. La velocidad de deterioro en mΩ por año está en la columna Tendencia.` : null;
+  const nota = N > 1 ? 'Las mediciones van repartidas parejo, no a escala de tiempo: cada ranura es una visita. La velocidad de deterioro en mΩ por año está en la columna Tendencia.' : null;
   // con muchas posiciones la leyenda ocupa más que el gráfico y no se usa:
   // para identificar una línea está el tooltip de cada punto.
   const ley = conDatos.length > 8
-    ? el('p', { class: 'bat-leyenda-nota', text: `Una línea por posición (${conDatos.length} en total). Pasa el cursor sobre un punto para ver de qué posición y batería es.` })
+    // el "pasa el cursor" solo sirve en pantalla: en el informe se esconde
+    ? el('p', { class: 'bat-leyenda-nota' }, [
+        document.createTextNode(`Una línea por posición (${conDatos.length} en total). `),
+        el('span', { class: 'solo-pantalla', text: 'Pasa el cursor sobre un punto para ver de qué posición y batería es.' })])
     : el('div', { class: 'bat-leyenda' }, conDatos.map((s, i) =>
         el('span', {}, [el('i', { style: `background:${s.color || paleta[i % paleta.length]}` }), document.createTextNode(s.nombre)])));
   return el('figure', { class: 'figura' + (clase ? ' ' + clase : '') }, [el('figcaption', { text: titulo }), svg,
@@ -1054,7 +1065,7 @@ function bloqueBanco(sis, b, sesiones, inst) {
 
   return el('section', { class: 'seccion bat-banco' }, [
     el('div', { class: 'fila entre' }, [
-      el('div', {}, [el('h2', { text: b.nombre }), el('p', { class: 'ayuda', text: `${descripcionBanco(b)} → ${nominalBanco(b)} · ${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}` })]),
+      el('div', {}, [el('h2', { text: nombreBanco(sis, b) }), el('p', { class: 'ayuda', text: `${descripcionBanco(b)} → ${nominalBanco(b)} · ${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}` })]),
       el('div', { class: 'fila' }, [
         acceso.editar && vacias.length ? el('button', { class: 'btn chico primario',
           text: vacias.length === b.posiciones.length ? 'Registrar las baterías instaladas' : `Completar ${vacias.length} ${vacias.length === 1 ? 'posición vacía' : 'posiciones vacías'}`,
@@ -1960,8 +1971,13 @@ function cabecera(titulo, sub) {
     el('td', { class: 'num', html: `Algorta Norte · Instrumentación<br>${esc(S.usuario?.nombre || '')}<br>Emitido ${esc(fFecha(new Date().toISOString()))}` })
   ])])]);
 }
-const tablaInf = (cab, filas, num = []) => el('table', { class: 'planilla' }, [
-  el('thead', {}, [el('tr', {}, cab.map((h, i) => el('th', { class: num.includes(i) ? 'num' : null, text: h })))]),
+/* `grupos` arma una fila de encabezado por encima: [['Resistencia (mΩ)', 4]]
+   agrupa cuatro columnas bajo un mismo título. Sirve para que no se confunda
+   qué columnas hablan de resistencia y cuáles de voltaje. */
+const tablaInf = (cab, filas, num = [], grupos = null) => el('table', { class: 'planilla' + (grupos ? ' con-grupos' : '') }, [
+  el('thead', {}, [
+    grupos ? el('tr', { class: 'grupo-cab' }, grupos.map(([t, n]) => el('th', { colspan: n, class: t ? 'g' : 'g vacio', text: t }))) : null,
+    el('tr', {}, cab.map((h, i) => el('th', { class: num.includes(i) ? 'num' : null, text: h })))].filter(Boolean)),
   el('tbody', {}, filas.map(f => el('tr', {}, f.map((v, i) => v instanceof Node ? el('td', {}, [v]) : el('td', { class: num.includes(i) ? 'num' : null, text: v ?? '—' })))))
 ]);
 const datosInf = pares => el('table', { class: 'planilla bat-inf-datos' }, [el('tbody', {},
@@ -2056,7 +2072,7 @@ function partesSesion(ctx, imgs, conclusionTxt) {
     c.sin_dato ? `${c.sin_dato} sin dato` : null].filter(Boolean).join(' · ');
 
   const conFotos = imgs.filter(Boolean).length > 0;
-  const pie = el('div', { class: 'pie-informe' }, [
+  const pie = el('div', { class: 'pie-informe pie-criterio' }, [
     el('p', { text: [`${sis.tag} · ${sis.nombre}`, TIPOS[sis.tipo],
       // el nombre del equipo suele traer ya la ubicación: no se repite
       sis.ubicacion && !String(sis.nombre || '').toLowerCase().includes(String(sis.ubicacion).toLowerCase()) ? sis.ubicacion : null,
@@ -2078,7 +2094,7 @@ function partesSesion(ctx, imgs, conclusionTxt) {
   ]);
 
   return [
-    cabecera('Levantamiento de banco de baterías', `${sis.tag} · ${sis.nombre} — ${b.nombre} — ${fFechaHora(ses.fecha)}`),
+    cabecera('Levantamiento de banco de baterías', `${sis.tag} · ${sis.nombre} — ${nombreBanco(sis, b)} — ${fFechaHora(ses.fecha)}`),
     franjaVeredicto(r.estado, titulo, detalle),
     // quién midió y en qué condición: es lo que da valor al dato, no puede
     // estar en la letra chica del pie
@@ -2103,8 +2119,8 @@ function partesSesion(ctx, imgs, conclusionTxt) {
       return [String(f.orden ?? '?'), f.tag, u?.tag || '—', u?.n_serie || '—', nD(f.r_mohm, 2),
         rv ? `${Math.round(f.r_mohm / r.rMed)}×` : pctTxt(f.dev_banco),
         rv || f.incr_base === null ? '—' : pctTxt(f.incr_base), rv || d === null ? '—' : pctTxt(d), nD(f.vdc, 2),
-        ESTADO_TXT[f.estado], f.motivos.join('; ') || ''];
-    }), [4, 5, 6, 7, 8]),
+        estadoInf(f.estado), f.motivos.join('; ') || ''];
+    }), [4, 5, 6, 7, 8], [['', 4], ['Resistencia interna (mΩ)', 4], ['Voltaje', 1], ['Resultado', 2]]),
     ses.observaciones ? el('div', { class: 'bat-inf-obs' }, [el('h2', { text: 'Observaciones del trabajo' }), el('p', { text: ses.observaciones })]) : null,
     el('h2', { text: 'Conclusión y recomendación' }),
     el('p', { class: 'bat-inf-concl', text: conclusionTxt || ses.conclusiones || sugerirConclusion(ctx) }),
@@ -2169,14 +2185,14 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
       .filter(l => l.posicion_id === p.id && !l.descartada && l.r_mohm !== null).map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm) }))) }));
 
     p1.push(
-      el('h2', { text: `${b.nombre} — ${descripcionBanco(b)} → ${nominalBanco(b)}` }),
+      el('h2', { text: `${nombreBanco(sis, b)} — ${descripcionBanco(b)} → ${nominalBanco(b)}` }),
       el('p', { text: an
         ? `${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}. Última medición ${fFechaHora(ult.fecha)} en ${(CONDICIONES[ult.condicion]?.[0] || '').toLowerCase()}: estado ${ESTADO_TXT[an.resumen.estado].toLowerCase()}, mediana ${nD(an.resumen.rMed, 2)} mΩ (${nD(an.resumen.rMin, 2)}–${nD(an.resumen.rMax, 2)}). ${ses.length} ${ses.length === 1 ? 'medición registrada' : 'mediciones registradas'}.`
         : 'Sin mediciones registradas.' }),
       el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
       series.some(x => x.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 230, cortes, ancho: 980 }) : null,
       gens.length ? el('div', {}, [
-        el('h2', { text: 'Bancos que ha tenido este equipo' }),
+        el('h2', { text: 'Juegos de baterías que ha tenido este banco' }),
         tablaInf(['Baterías', 'Modelo', 'Códigos', 'Instalado', 'Retirado', 'Duró', 'Por qué salió'],
           gens.map(g => [String(g.n), g.bateria, g.tags, fMomento(g.desde, g.hasta),
             g.hasta ? fMomento(g.hasta, g.desde) : 'en servicio',
@@ -2186,17 +2202,17 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
 
     // ---- página 2: la trazabilidad
     p2.push(
-      el('h2', { text: `${b.nombre} · posiciones y baterías instaladas` }),
+      el('h2', { text: `${nombreBanco(sis, b)} · posiciones y baterías instaladas` }),
       tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad', 'Última R', 'Estado'],
         b.posiciones.map(p => {
           const i = actual.get(p.id);
           const f = an?.filas.find(x => x.posicion_id === p.id);
           return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—',
             i ? fMomento(i.desde) : '—', i ? edadTxt(i.desde) : '—',
-            f && Number.isFinite(f.r_mohm) ? nD(f.r_mohm, 2) : '—', f ? ESTADO_TXT[f.estado] : '—'];
+            f && Number.isFinite(f.r_mohm) ? nD(f.r_mohm, 2) : '—', f ? estadoInf(f.estado) : '—'];
         }), [0, 6]),
       ses.length ? el('div', {}, [
-        el('h2', { text: `${b.nombre} · historial de mediciones` }),
+        el('h2', { text: `${nombreBanco(sis, b)} · historial de mediciones` }),
         tablaInf(['Fecha', 'Condición', 'Tomada por', 'Baterías', 'Lecturas', 'Mediana mΩ', 'Mín–máx', 'Disp.', 'Estado'],
           [...ses].reverse().map(s => {
             const a = analizarConHistoria(s, b, sesiones);
@@ -2207,7 +2223,7 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
               !tg.length ? '—' : tg.length === 1 ? tg[0] : `${tg[0]} a ${tg[tg.length - 1]}`,
               String((s.lecturas || []).filter(l => !l.descartada).length),
               nD(a.resumen.rMed, 2), `${nD(a.resumen.rMin, 2)}–${nD(a.resumen.rMax, 2)}`,
-              a.resumen.cv === null ? '—' : `${Math.round(a.resumen.cv * 100)} %`, ESTADO_TXT[a.resumen.estado]];
+              a.resumen.cv === null ? '—' : `${Math.round(a.resumen.cv * 100)} %`, estadoInf(a.resumen.estado)];
           }), [4, 5, 6, 7])
       ]) : null
     );
@@ -2238,7 +2254,7 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
           fMomento(i0.desde, i0.hasta), fMomento(i0.hasta, i0.desde),
           duracionTxt(i0.desde, i0.hasta), i0.motivo_retiro || '—']);
       }
-      p2.push(el('h2', { text: `${b.nombre} · baterías retiradas` }),
+      p2.push(el('h2', { text: `${nombreBanco(sis, b)} · baterías retiradas` }),
         tablaInf(['Pos.', 'Baterías', 'N° de serie', 'Instaladas', 'Retiradas', 'Duraron', 'Motivo'], filasRet));
     }
   }
@@ -2247,7 +2263,7 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
   if (ev.length) p2.push(el('h2', { text: 'Historial del equipo' }),
     tablaInf(['Fecha', 'Tipo', 'Qué pasó'], ev.map(e => [fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion])));
 
-  p2.push(el('div', { class: 'pie-informe' }, [
+  p2.push(el('div', { class: 'pie-informe pie-criterio' }, [
     el('p', { text: `Criterio: cada batería se compara con la mediana de su banco y con su propia primera medición. Vigilar desde +${sis.bancos[0]?.umbral_aviso_pct ?? 20} % de resistencia; reemplazar desde +${sis.bancos[0]?.umbral_falla_pct ?? 40} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo.` }),
     el('p', { text: 'Generado con Volta · Baterías. El detalle batería por batería de cada fecha está en el informe de levantamiento de esa visita y en la exportación CSV.' })
   ]));

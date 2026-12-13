@@ -359,7 +359,7 @@ async function traerSistemas() {
 async function traerSesiones(bancoIds, { conLecturas = true } = {}) {
   if (!bancoIds.length) return [];
   const sel = conLecturas
-    ? '*, lecturas(id, posicion_id, unidad_id, csv_id, r_mohm, vdc, temp_c, medido_en, descartada, motivo), archivos(id, nombre, sha256, bytes, storage_path, subido_en), fotos(id, storage_path, orden)'
+    ? '*, lecturas(id, posicion_id, unidad_id, csv_id, r_mohm, vdc, temp_c, medido_en, descartada, motivo), archivos(id, nombre, sha256, bytes, storage_path, subido_en, tipo, descripcion), fotos(id, storage_path, orden)'
     : '*';
   const out = []; const paso = 1000;
   for (let i = 0; ; i += paso) {
@@ -519,7 +519,7 @@ async function vistaEstado(c) {
   const cab = el('div', { class: 'fila entre seccion' }, [
     el('p', { class: 'ayuda crece', text: 'UPS, sistemas fotovoltaicos y bancos de baterías. Cada equipo muestra el estado de su última medición y cuándo toca la próxima.' }),
     acceso.editar ? el('button', { class: 'btn', text: '+ Equipo nuevo', onclick: () => editarSistema(null) }) : null,
-    acceso.editar ? el('button', { class: 'btn primario', text: 'Importar mediciones del tester', onclick: () => ir('bat_importar') }) : null
+    acceso.editar ? el('button', { class: 'btn', text: 'Importar varios CSV', title: 'Para subir de una vez los CSV de varios equipos', onclick: () => { st.importarPara = null; ir('bat_importar'); } }) : null
   ]);
   const btnInforme = el('button', { class: 'btn', text: 'Informe de estado general', disabled: true });
   cab.append(btnInforme);
@@ -535,7 +535,7 @@ async function vistaEstado(c) {
   if (!sistemas.length) {
     poner(zona, el('div', { class: 'vacio' }, [
       el('p', { text: 'Todavía no hay equipos cargados.' }),
-      el('p', { class: 'ayuda', text: 'Parte creando el UPS o sistema fotovoltaico con su banco: cuántas baterías en serie y en paralelo, y de qué capacidad. Después importas los CSV del tester.' }),
+      el('p', { class: 'ayuda', text: 'Parte creando el UPS o sistema fotovoltaico con su banco: cuántas baterías en serie y en paralelo, y de qué capacidad. Después, desde la ficha del equipo, cargas las mediciones.' }),
       acceso.editar ? el('button', { class: 'btn primario', style: 'margin-top:14px', text: '+ Crear el primer equipo', onclick: () => editarSistema(null) }) : null
     ]));
     return;
@@ -868,7 +868,7 @@ async function vistaFicha(c) {
     acceso.editar ? el('button', { class: 'btn chico', text: 'Editar datos', onclick: () => editarSistema(sis) }) : null,
     acceso.editar ? el('button', { class: 'btn chico', text: '+ Banco', onclick: () => editarBanco(null, sis, false) }) : null,
     acceso.editar ? el('button', { class: 'btn chico', text: '+ Evento o mantención', onclick: () => nuevoEvento(sis) }) : null,
-    acceso.editar ? el('button', { class: 'btn chico primario', text: 'Importar CSV', onclick: () => { st.importarPara = sis.id; ir('bat_importar'); } }) : null,
+    acceso.editar ? el('button', { class: 'btn chico primario', text: '+ Nueva medición', onclick: () => nuevaMedicion(sis) }) : null,
     (() => { const btnInfEq = el('button', { class: 'btn chico', text: 'Informe del equipo', onclick: async () => {
       btnInfEq.disabled = true; btnInfEq.textContent = 'Generando…';
       try { await informeEquipo(sis, sesiones, inst, eventos || []); }
@@ -891,7 +891,7 @@ async function vistaFicha(c) {
       s.origen === 'csv' ? 'CSV del tester' : 'Manual', String((s.lecturas || []).filter(l => !l.descartada).length),
       s.anulada ? el('span', { class: 'pill neutro', text: 'Anulada' }) : pill(an?.resumen.estado || 'sin_dato'),
       el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirSesion(s.id) })];
-  })) : el('p', { class: 'vacio', text: 'Sin mediciones. Importa un CSV del tester o carga una medición a mano.' });
+  })) : el('p', { class: 'vacio', text: 'Sin mediciones todavía. Cárgalas con "+ Nueva medición": del CSV del tester o escritas a mano.' });
 
   const tablaEv = (eventos || []).length ? tabla(['Fecha', 'Tipo', 'Descripción', ''], eventos.map(e => [
     fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion,
@@ -905,7 +905,7 @@ async function vistaFicha(c) {
 
   poner(zona, acciones, el('section', { class: 'seccion' }, [datos]), ...bloques,
     el('section', { class: 'seccion' }, [el('div', { class: 'fila entre' }, [el('h2', { text: 'Mediciones' }),
-      acceso.editar && sis.bancos.length ? el('button', { class: 'btn chico', text: '+ Medición a mano', onclick: () => medicionManual(sis) }) : null]), tablaSes]),
+      acceso.editar && sis.bancos.length ? el('button', { class: 'btn chico', text: '+ Nueva medición', onclick: () => nuevaMedicion(sis) }) : null]), tablaSes]),
     el('section', { class: 'seccion' }, [el('h2', { text: 'Historial del equipo' }), tablaEv]),
     sis.notas ? el('p', { class: 'ayuda', text: 'Notas: ' + sis.notas }) : null);
 }
@@ -915,6 +915,7 @@ function bloqueBanco(sis, b, sesiones, inst) {
   const ult = delBanco[delBanco.length - 1];
   const an = ult ? analizarConHistoria(ult, b, sesiones) : null;
   const actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i]));
+  const vacias = b.posiciones.filter(p => !actual.has(p.id));
 
   const lim = Number(b.r_ref_mohm) > 0 ? Number(b.r_ref_mohm) * (1 + b.umbral_falla_pct / 100) : null;
   const series = b.posiciones.map(p => ({
@@ -955,11 +956,17 @@ function bloqueBanco(sis, b, sesiones, inst) {
     el('div', { class: 'fila entre' }, [
       el('div', {}, [el('h2', { text: b.nombre }), el('p', { class: 'ayuda', text: `${descripcionBanco(b)} → ${nominalBanco(b)} · ${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}` })]),
       el('div', { class: 'fila' }, [
+        acceso.editar && vacias.length ? el('button', { class: 'btn chico primario',
+          text: vacias.length === b.posiciones.length ? 'Registrar las baterías instaladas' : `Completar ${vacias.length} ${vacias.length === 1 ? 'posición vacía' : 'posiciones vacías'}`,
+          onclick: () => poblarBanco(sis, b, inst) }) : null,
         acceso.editar ? el('button', { class: 'btn chico', text: 'Editar banco', onclick: () => editarBanco(b, sis, sesiones.some(s => s.banco_id === b.id)) }) : null,
-        acceso.editar ? el('button', { class: 'btn chico', text: 'Reemplazo del banco completo', onclick: () => reemplazarTodo(sis, b) }) : null,
+        acceso.editar && vacias.length < b.posiciones.length ? el('button', { class: 'btn chico', text: 'Reemplazo del banco completo', onclick: () => reemplazarTodo(sis, b) }) : null,
         acceso.editar ? el('button', { class: 'btn chico', text: 'Etiquetas QR', onclick: () => etiquetasBanco(sis, b) }) : null
       ])
     ]),
+    vacias.length ? el('p', { class: 'banda warn', text: vacias.length === b.posiciones.length
+        ? `Las ${b.posiciones.length} posiciones de este banco están vacías: el rack existe, pero sus baterías todavía no están en el inventario. Mientras no se registren, las lecturas quedan sin batería asociada y no se puede seguir la historia de cada una.`
+        : `${vacias.length} ${vacias.length === 1 ? 'posición vacía' : 'posiciones vacías'} (${vacias.map(p => p.orden).join(', ')}). Las lecturas de esas posiciones quedan sin batería asociada.` }) : null,
     ult ? el('p', { class: 'ayuda', html: `Última medición: <b>${esc(fFechaHora(ult.fecha))}</b> · ${esc(CONDICIONES[ult.condicion]?.[0] || '')} · estado ${esc(ESTADO_TXT[an.resumen.estado])}` })
         : el('p', { class: 'banda warn', text: 'Este banco todavía no tiene mediciones.' }),
     el('div', { class: 'bat-dibujo-caja' }, [dibujoBanco(b, an)]),
@@ -1031,30 +1038,175 @@ async function reemplazar(sis, b, p, inst) {
   ], { completo: true });
 }
 
-function reemplazarTodo(sis, b) {
+/* Registra de una vez las baterías que ya están puestas en las posiciones
+   vacías de un banco. Es la salida para el banco que se cargó sin marcar
+   "registrar las baterías instaladas": sin esto habría que crearlas una por una
+   en el inventario y después instalarlas de a una. */
+async function poblarBanco(sis, b, inst) {
+  const puestas = new Set(inst.filter(i => !i.hasta).map(i => i.posicion_id));
+  const vacias = b.posiciones.filter(p => !puestas.has(p.id)).sort((x, y) => x.orden - y.orden);
+  if (!vacias.length) return toast('Todas las posiciones de este banco ya tienen batería', true);
+
+  const { data: ya } = await q('unidades').select('tag');
+  const usados = (ya || []).map(x => x.tag);
+
+  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const tag0 = el('input', { value: sugerirTagUnidad(usados), placeholder: 'Ej.: BAT-061' });
+  const fu = formUnidad(b, { conSerie: false });
+  const ubic = el('input', { value: [sis.tag, sis.ubicacion].filter(Boolean).join(' · ') });
+  const series = el('textarea', { rows: Math.min(8, vacias.length),
+    placeholder: `Un número de serie por línea, en orden de posición (${vacias.map(p => p.orden).join(', ')}). Se puede dejar vacío.` });
+
+  const previa = el('p', { class: 'ayuda' });
+  const pintarPrevia = () => {
+    const c = tagsCorrelativos(tag0.value, vacias.length);
+    if (!c) { previa.className = 'banda bad'; previa.textContent = 'El código inicial tiene que terminar en número, como BAT-061.'; return; }
+    const choca = c.filter(x => usados.some(u => String(u).toUpperCase() === x));
+    previa.className = choca.length ? 'banda bad' : 'banda ok';
+    previa.textContent = choca.length
+      ? `Ya existe${choca.length > 1 ? 'n' : ''}: ${choca.slice(0, 5).join(', ')}${choca.length > 5 ? '…' : ''}. Cambia el código inicial.`
+      : `Se crean ${c.length} baterías, de ${c[0]} a ${c[c.length - 1]}, instaladas en ${vacias.length === b.posiciones.length
+          ? `las ${b.posiciones.length} posiciones` : 'las posiciones ' + vacias.map(p => p.orden).join(', ')}.`;
+  };
+  tag0.addEventListener('input', pintarPrevia); pintarPrevia();
+
+  const rotulo = `Registrar las ${vacias.length} ${vacias.length === 1 ? 'batería' : 'baterías'}`;
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: rotulo, onclick: async () => {
+    const tags = tagsCorrelativos(tag0.value, vacias.length);
+    if (!tags) return toast('Revisa el código inicial', true);
+    const f = fecha.value || hoyISO();
+    const lista = series.value.split(/\r?\n/).map(x => x.trim());
+    const base = fu.leer();
+    const fallar = m => { btn.disabled = false; btn.textContent = rotulo; toast(m, true); };
+    btn.disabled = true; btn.textContent = 'Registrando…';
+
+    const r = await rpc('crear_unidades', {
+      p_tags: tags,
+      p_series: lista.some(Boolean) ? vacias.map((_, i) => lista[i] || '') : null,
+      p_n: vacias.length,
+      p: { marca: base.marca, modelo: base.modelo, ah: base.ah, v_nominal: base.v_nominal, quimica: base.quimica,
+           fecha_fabricacion: base.fecha_fabricacion, ingreso: f, ubicacion: ubic.value.trim() || null,
+           notas: `Ya instalada en terreno al registrarla: ${sis.tag} · ${b.nombre}.` }
+    });
+    if (r.error) return fallar(/duplicate key|unidades_tag_uq/i.test(r.error.message)
+      ? 'Alguno de esos códigos ya existe. Cambia el código inicial.' : 'No se pudo crear: ' + r.error.message);
+
+    const ids = (r.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x);
+    if (ids.length !== vacias.length) return fallar('Se crearon las baterías pero no se pudo leer su código. Revisa el inventario antes de repetir.');
+    for (let i = 0; i < vacias.length; i++) {
+      const ri = await rpc('instalar', { p_posicion: vacias[i].id, p_unidad: ids[i], p_fecha: f });
+      if (ri.error) return fallar(`Quedó a medias en la posición ${vacias[i].orden}: ${ri.error.message}. Las que alcanzaron a instalarse ya están; vuelve a entrar para completar el resto.`);
+    }
+    cerrarModal(); toast(`${vacias.length} baterías registradas`); abrirSistema(sis.id);
+  } });
+
+  modal(`Baterías ya instaladas · ${b.nombre}`, [
+    el('p', { class: 'ayuda', text: 'Para un banco que ya está armado en terreno pero cuyas baterías todavía no están en el inventario. Se crean con su código y quedan instaladas en las posiciones vacías.' }),
+    el('p', { class: 'banda acento', text: 'Pon la fecha real en que se instalaron, no la de hoy. Cada lectura se amarra a la batería que estaba puesta ese día: si cargas una medición anterior a esta fecha, queda sin batería asociada.' }),
+    el('div', { class: 'bat-2col' }, [campo('Instaladas desde', fecha), campo('Código de la primera', tag0, 'Las demás siguen la numeración')]),
+    previa,
+    el('h3', { text: 'Datos de las baterías', style: 'margin-top:14px' }), fu.nodo,
+    campo('Dónde están', ubic),
+    campo('Números de serie (opcional)', series, 'Si los tienes, van en orden de posición. Si no, se los pones después a cada una.'),
+    btn
+  ], { completo: true });
+}
+
+/* Única puerta de entrada a una medición nueva: desde acá se elige si las
+   lecturas vienen del CSV del tester o se escriben a mano. Antes el CSV era una
+   sección del menú y lo escrito a mano vivía escondido dentro de ella. */
+function nuevaMedicion(sis) {
+  if (!sis.bancos?.length) return toast('Este equipo todavía no tiene banco: agrégalo primero con "+ Banco"', true);
+  const elegir = (titulo, detalle, fn) => el('button', { class: 'bat-opcion', type: 'button', onclick: () => { cerrarModal(); fn(); } },
+    [el('b', { text: titulo }), el('small', { text: detalle })]);
+  modal(`Nueva medición · ${sis.tag}`, [
+    el('p', { class: 'ayuda', text: '¿De dónde salen las lecturas?' }),
+    el('div', { class: 'bat-opciones' }, [
+      elegir('Del CSV del tester', 'El archivo que exporta el Fluke Battery Management. Se asigna cada lectura a su posición y el CSV queda guardado tal cual, con su huella SHA-256, como respaldo.',
+        () => { st.importarPara = sis.id; ir('bat_importar'); }),
+      elegir('Escribirlas a mano', 'Para las mediciones que solo existen en papel o en PDF, las antiguas, las de otro instrumento, o cuando el tester no se dejó descargar. Se puede adjuntar el informe como respaldo.',
+        () => medicionManual(sis))
+    ])
+  ]);
+}
+
+async function reemplazarTodo(sis, b) {
+  const { data: ya } = await q('unidades').select('tag');
+  const usados = (ya || []).map(x => x.tag);
+  const n = banco.qty(b);
+
   const fecha = el('input', { type: 'date', value: hoyISO() });
   const motivo = el('input', { value: 'Reemplazo del banco completo' });
   const destino = selectDe({ baja: 'Se dan de baja', taller: 'Vuelven al taller' }, 'baja');
+  const tag0 = el('input', { value: sugerirTagUnidad(usados), placeholder: 'Ej.: BAT-061' });
   const fu = formUnidad(b, { conSerie: false });
-  const series = el('textarea', { rows: 6, placeholder: `Un número de serie por línea, en orden de posición (1 a ${banco.qty(b)}). Se puede dejar vacío.` });
-  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: `Reemplazar las ${banco.qty(b)} baterías`, onclick: async () => {
-    const lista = series.value.split(/\r?\n/).map(s => s.trim());
-    if (!confirm(`Se retiran las ${banco.qty(b)} baterías actuales con fecha ${fFecha(fecha.value)} y se instalan nuevas. ¿Seguir?`)) return;
-    btn.disabled = true;
+  const series = el('textarea', { rows: 6, placeholder: `Un número de serie por línea, en orden de posición (1 a ${n}). Se puede dejar vacío.` });
+
+  const previa = el('p', { class: 'ayuda' });
+  const pintarPrevia = () => {
+    const c = tagsCorrelativos(tag0.value, n);
+    if (!c) { previa.className = 'banda bad'; previa.textContent = 'El código inicial tiene que terminar en número, como BAT-061.'; return; }
+    const choca = c.filter(x => usados.some(u => String(u).toUpperCase() === x));
+    previa.className = choca.length ? 'banda bad' : 'banda ok';
+    previa.textContent = choca.length
+      ? `Ya existe${choca.length > 1 ? 'n' : ''}: ${choca.slice(0, 5).join(', ')}${choca.length > 5 ? '…' : ''}. Cambia el código inicial.`
+      : `Las que entran quedan como ${c[0]} a ${c[c.length - 1]}.`;
+  };
+  tag0.addEventListener('input', pintarPrevia); pintarPrevia();
+
+  const rotulo = `Reemplazar las ${n} baterías`;
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: rotulo, onclick: async () => {
+    const tags = tagsCorrelativos(tag0.value, n);
+    if (!tags) return toast('Revisa el código inicial', true);
+    const f = fecha.value || hoyISO();
     const base = fu.leer();
-    for (const p of b.posiciones) {
-      const r = await rpc('instalar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(), p_motivo: motivo.value.trim() || null,
-        p_destino: destino.value, p_nueva: { ...base, n_serie: lista[p.orden - 1] || null } });
-      if (r.error) { btn.disabled = false; return toast(`Falló en la posición ${p.orden}: ${r.error.message}`, true); }
+    if (!confirm(`Se retiran las ${n} baterías actuales con fecha ${fFecha(f)} y se instalan las nuevas. ¿Seguir?`)) return;
+    const lista = series.value.split(/\r?\n/).map(x => x.trim());
+    const orden = [...b.posiciones].sort((x, y) => x.orden - y.orden);
+    const fallar = m => { btn.disabled = false; btn.textContent = rotulo; toast(m, true); };
+    btn.disabled = true; btn.textContent = 'Reemplazando…';
+
+    const r = await rpc('crear_unidades', {
+      p_tags: tags,
+      p_series: lista.some(Boolean) ? orden.map((_, i) => lista[i] || '') : null,
+      p_n: n,
+      p: { marca: base.marca, modelo: base.modelo, ah: base.ah, v_nominal: base.v_nominal, quimica: base.quimica,
+           fecha_fabricacion: base.fecha_fabricacion, ingreso: f, ubicacion: [sis.tag, sis.ubicacion].filter(Boolean).join(' · '),
+           notas: `Banco completo instalado el ${fFecha(f)} en ${sis.tag} · ${b.nombre}.` }
+    });
+    if (r.error) return fallar(/duplicate key|unidades_tag_uq/i.test(r.error.message)
+      ? 'Alguno de esos códigos ya existe. Cambia el código inicial.' : 'No se pudo crear: ' + r.error.message);
+    const ids = (r.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x);
+    if (ids.length !== n) return fallar('Se crearon las baterías pero no se pudo leer su código. Revisa el inventario antes de repetir.');
+
+    for (let i = 0; i < orden.length; i++) {
+      const ri = await rpc('instalar', { p_posicion: orden[i].id, p_unidad: ids[i], p_fecha: f,
+        p_motivo: motivo.value.trim() || null, p_destino: destino.value });
+      if (ri.error) return fallar(`Quedó a medias en la posición ${orden[i].orden}: ${ri.error.message}`);
+    }
+
+    // Si el banco nuevo es de otra marca o modelo, el banco deja de ser el de
+    // antes: se actualiza la ficha y la marca anterior pasa a las notas, para
+    // que el encabezado no siga diciendo el nombre del banco que ya salió.
+    const cambia = (base.marca || null) !== (b.marca || null) || (base.modelo || null) !== (b.modelo || null);
+    if (cambia) {
+      const antes = [b.marca, b.modelo].filter(Boolean).join(' ');
+      const nota = antes ? `Banco anterior ${antes}, retirado el ${fFecha(f)}.` : null;
+      const ru = await q('bancos').update({ marca: base.marca, modelo: base.modelo,
+        notas: [b.notas, nota].filter(Boolean).join(' ') || null }).eq('id', b.id);
+      if (ru.error) toast('Las baterías se cambiaron, pero la marca del banco no se pudo actualizar: ' + ru.error.message, true);
     }
     cerrarModal(); toast('Banco reemplazado'); abrirSistema(sis.id);
   } });
+
   modal(`Reemplazo completo · ${b.nombre}`, [
     el('p', { class: 'ayuda', text: 'Las mediciones anteriores se conservan amarradas a las baterías que salen. Las nuevas parten con su propia línea base en la primera medición.' }),
+    el('p', { class: 'banda acento', text: 'La fecha del cambio ordena todo lo demás: una lectura con fecha anterior queda con el banco que sale y una posterior, con el que entra. Si la medición que motivó el cambio todavía no está cargada, cárgala antes con su fecha real.' }),
     el('div', { class: 'bat-3col' }, [campo('Fecha del cambio', fecha), campo('Motivo', motivo), campo('Las que salen', destino)]),
     el('h3', { text: 'Baterías que entran', style: 'margin-top:14px' }), fu.nodo,
+    campo('Código de la primera', tag0, 'Las demás siguen la numeración'), previa,
     campo('Números de serie', series), btn
-  ]);
+  ], { completo: true });
 }
 
 function nuevoEvento(sis) {
@@ -1119,24 +1271,15 @@ async function vistaImportar(c) {
 
   const lista = el('div');
   const para = st.importarPara; st.importarPara = null;
-
-  // No siempre se puede descargar el CSV: a veces hay un informe en papel de
-  // hace dos años, o el tester no se dejó bajar. Esa puerta va acá al lado.
-  const selMan = selectDe(Object.fromEntries(sistemas.map(s => [s.id, `${s.tag} · ${s.nombre}`])), para || sistemas[0]?.id);
-  const sinCSV = el('details', { class: 'bat-sincsv' }, [
-    el('summary', { text: 'No tengo el CSV: quiero escribir las lecturas a mano' }),
-    el('p', { class: 'ayuda', text: 'Sirve para cargar mediciones viejas que solo existen en papel o en PDF, o cuando el tester no se dejó descargar. Se escribe la fecha en que se hizo la medición, no la de hoy, y el informe sale con esa fecha.' }),
-    el('div', { class: 'fila' }, [
-      campo('Equipo', selMan),
-      el('button', { class: 'btn primario', style: 'align-self:flex-end', text: 'Escribir la medición',
-        onclick: () => { const s = sistemas.find(x => String(x.id) === selMan.value); if (s) medicionManual(s); } })
-    ])
-  ]);
+  const vuelta = para ? (sistemas.find(s => s.id === para) || null) : null;
 
   poner(zona,
-    el('p', { class: 'ayuda seccion', text: 'Cada archivo se asigna a un equipo y cada lectura a su posición en el banco. El CSV original se guarda sin cambios, con su huella SHA-256, como respaldo.' }),
+    vuelta ? el('div', { class: 'fila seccion' }, [
+      el('button', { class: 'btn chico', text: `← Volver a ${vuelta.tag}`, onclick: () => abrirSistema(vuelta.id) })
+    ]) : null,
+    el('p', { class: 'ayuda seccion', text: 'Cada archivo se asigna a un equipo y cada lectura a su posición en el banco. El CSV original se guarda sin cambios, con su huella SHA-256, como respaldo. Puedes soltar acá los CSV de varios equipos a la vez.' }),
     !sistemas.length ? el('p', { class: 'banda warn', html: 'Primero crea el equipo y su banco en <b>Baterías → Equipos</b>.' }) : null,
-    caja, entrada, sistemas.length ? sinCSV : null, lista);
+    caja, entrada, lista);
 
   async function recibir(archivos) {
     for (const file of archivos) {
@@ -1349,6 +1492,64 @@ function selectorFotos(max = FOTOS_MAX) {
   };
 }
 
+/* Respaldo de una medición que no viene del tester: el informe en PDF, el
+   correo donde la mandaron, la foto de la planilla de papel. Va a la misma
+   tabla append-only que el CSV, así que una vez subido no se puede cambiar. */
+const EVID_MAX_MB = 8;
+function selectorEvidencia() {
+  let file = null;
+  const desc = el('input', { placeholder: 'Ej.: informe de estado SAAM-EB1, correo del 12-01-2025…' });
+  const nombre = el('p', { class: 'ayuda' });
+  const inp = el('input', { type: 'file', accept: '.pdf,application/pdf,image/*', hidden: true });
+  const quitar = el('button', { class: 'btn chico', type: 'button', text: 'Quitar', hidden: true,
+    onclick: () => { file = null; inp.value = ''; pintar(); } });
+  const pintar = () => {
+    quitar.hidden = !file;
+    nombre.className = file ? 'banda ok' : 'ayuda';
+    nombre.textContent = file
+      ? `${file.name} · ${(file.size / 1048576).toLocaleString('es-CL', { maximumFractionDigits: 2 })} MB`
+      : 'Sin archivo. Es opcional, pero deja la medición respaldada por si alguien la cuestiona después.';
+  };
+  inp.addEventListener('change', async () => {
+    const f = inp.files[0];
+    if (!f) return;
+    if (f.size > EVID_MAX_MB * 1048576) { inp.value = ''; return toast(`El archivo pesa más de ${EVID_MAX_MB} MB. Comprímelo antes de subirlo.`, true); }
+    // las fotos se recomprimen; el PDF se sube tal cual para no romper la huella
+    if (/^image\//.test(f.type)) {
+      try { const b = await DB.comprimirFoto(f); file = new File([b], nombreSeguro(f.name).replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }); }
+      catch { file = f; }
+    } else file = f;
+    pintar();
+  });
+  pintar();
+  return {
+    nodo: el('div', {}, [
+      el('div', { class: 'fila' }, [
+        el('button', { class: 'btn chico', type: 'button', text: 'Elegir archivo (PDF o imagen)', onclick: () => inp.click() }),
+        quitar
+      ]), nombre, inp,
+      campo('¿Qué es?', desc)
+    ]),
+    leer: () => file ? { file, descripcion: desc.value.trim() || null } : null
+  };
+}
+
+async function subirEvidencia(sistemaId, sesionId, ev) {
+  if (!ev) return;
+  try {
+    const buf = await ev.file.arrayBuffer();
+    const sha = await sha256Hex(buf);
+    const ruta = `${sistemaId}/${sesionId}/evidencia/${sha.slice(0, 12)}_${nombreSeguro(ev.file.name)}`;
+    const up = await sb.storage.from(BUCKET).upload(ruta, ev.file, { contentType: ev.file.type || 'application/octet-stream', upsert: false });
+    if (up.error) throw up.error;
+    const r = await q('archivos').insert({ sesion_id: sesionId, nombre: ev.file.name, storage_path: ruta,
+      sha256: sha, bytes: ev.file.size, tipo: 'evidencia', descripcion: ev.descripcion });
+    if (r.error) throw r.error;
+  } catch (e) {
+    toast('La medición se guardó, pero el respaldo no se pudo subir: ' + e.message, true);
+  }
+}
+
 async function subirFotos(sistemaId, sesionId, blobs, desde = 0) {
   for (let i = 0; i < blobs.length; i++) {
     const ruta = `${sistemaId}/${sesionId}/fotos/${Date.now()}_${desde + i + 1}.jpg`;
@@ -1368,6 +1569,7 @@ function medicionManual(sis) {
   const obs = el('textarea', { rows: 2 });
   const vbanco = numInput('');
   const fotos = selectorFotos();
+  const evid = selectorEvidencia();
   const zona = el('div');
   let campos = [];
   const armar = async () => {
@@ -1401,6 +1603,7 @@ function medicionManual(sis) {
     if (rs.error) { btn.disabled = false; return toast(rs.error.message, true); }
     const rl = await q('lecturas').insert(filas.map(f => ({ ...f, sesion_id: rs.data.id })));
     if (rl.error) { btn.disabled = false; return toast(rl.error.message, true); }
+    await subirEvidencia(sis.id, rs.data.id, evid.leer());
     await subirFotos(sis.id, rs.data.id, fotos.leer());
     cerrarModal(); toast('Medición guardada'); abrirSesion(rs.data.id);
   } });
@@ -1408,7 +1611,9 @@ function medicionManual(sis) {
     el('p', { class: 'ayuda', text: 'Para mediciones sin CSV: las de papel, las viejas o las de otro instrumento. Pon la fecha en que se hizo la medición, no la de hoy: los informes y las tendencias la usan tal cual.' }),
     el('div', { class: 'bat-2col' }, [campo('Banco', selB), campo('Fecha y hora de la medición', fecha)]),
     el('div', { class: 'bat-3col' }, [campo('Condición *', cond), campo('Técnico', tecnico), campo('Voltaje del banco (V)', vbanco)]),
-    zona, campo('Observaciones', obs), el('h3', { text: 'Fotos' }), fotos.nodo, btn
+    zona, campo('Observaciones', obs),
+    el('h3', { text: 'Respaldo de dónde salió esta medición' }), evid.nodo,
+    el('h3', { text: 'Fotos' }), fotos.nodo, btn
   ], { completo: true });
 }
 
@@ -1473,12 +1678,15 @@ async function vistaSesion(c) {
   const acciones = el('div', { class: 'fila seccion' }, [
     el('button', { class: 'btn chico', text: '← Equipo', onclick: () => abrirSistema(sis.id) }),
     el('button', { class: 'btn chico primario', text: 'Informe PDF', onclick: () => informeSesion(ctx, urlFotos, conclusiones.value) }),
-    ...(ses.archivos || []).map(a => el('button', { class: 'btn chico', text: 'CSV original', title: `SHA-256 ${a.sha256}`, onclick: async () => {
+    ...(ses.archivos || []).map(a => el('button', { class: 'btn chico',
+      text: a.tipo === 'evidencia' ? (a.descripcion ? `Respaldo: ${a.descripcion}` : 'Respaldo adjunto') : 'CSV original',
+      title: `${a.nombre} · SHA-256 ${a.sha256}`, onclick: async () => {
       const { data, error } = await sb.storage.from(BUCKET).download(a.storage_path);
       if (error) return toast(error.message, true);
       A.descargar(data, a.nombre);
     } })),
     acceso.editar && !ses.anulada ? el('button', { class: 'btn chico', text: 'Editar datos', onclick: () => editarSesion(ctx) }) : null,
+    acceso.editar && !ses.anulada ? el('button', { class: 'btn chico', text: 'Adjuntar respaldo', onclick: () => adjuntarRespaldo(ctx) }) : null,
     acceso.editar && !ses.anulada ? el('button', { class: 'btn chico', text: 'Corregir asignación', onclick: () => corregirAsignacion(ctx) }) : null,
     acceso.editar && !ses.anulada ? el('button', { class: 'btn chico peligro', text: 'Anular', onclick: () => anularSesion(ctx) }) : null
   ]);
@@ -1540,7 +1748,10 @@ async function vistaSesion(c) {
     ses.tablas_extra ? el('section', { class: 'seccion' }, [el('h2', { text: 'Otras tablas del tester' }),
       ...Object.values(ses.tablas_extra).map(t => el('div', {}, [el('h3', { text: t.nombre }),
         tabla(t.cols, t.filas.map(f => t.cols.map(k => f[k])))]))]) : null,
-    (ses.archivos || []).length ? el('p', { class: 'ayuda', text: (ses.archivos || []).map(a => `Respaldo: ${a.nombre} · SHA-256 ${a.sha256} · subido ${fFechaHora(a.subido_en)}`).join('\n') }) : null
+    (ses.archivos || []).length ? el('p', { class: 'ayuda', text: (ses.archivos || []).map(a =>
+      `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
+      + (a.descripcion ? ` (${a.descripcion})` : '')
+      + ` · SHA-256 ${a.sha256} · subido ${fFechaHora(a.subido_en)}`).join('\n') }) : null
   );
 }
 
@@ -1557,6 +1768,25 @@ function sugerirConclusion({ an, b, ses, anterior }) {
   if (!anterior) partes.push('Es la primera medición registrada de este banco: queda como línea base para las siguientes.');
   if (b.n_paralelo === 1 && (r.cuenta.falla || r.cuenta.revisar)) partes.push('Al ser una sola cadena en serie, una batería mala compromete la autonomía de todo el banco.');
   return partes.join(' ');
+}
+
+/* Sube un informe, correo o escaneo como respaldo de una medición ya cargada.
+   El archivo no se puede quitar después: la tabla es solo de inserción, a
+   propósito, para que el respaldo valga como tal. */
+function adjuntarRespaldo({ ses, sis }) {
+  const evid = selectorEvidencia();
+  const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Subir el respaldo', onclick: async () => {
+    const ev = evid.leer();
+    if (!ev) return toast('Elige el archivo primero', true);
+    btn.disabled = true; btn.textContent = 'Subiendo…';
+    await subirEvidencia(sis.id, ses.id, ev);
+    cerrarModal(); toast('Respaldo adjuntado'); render();
+  } });
+  modal(`Respaldo · medición del ${fFecha(ses.fecha)}`, [
+    el('p', { class: 'ayuda', text: 'El informe en PDF, el correo donde llegó la medición o la foto de la planilla de papel. Queda guardado con su huella SHA-256 y aparece en el informe de la medición.' }),
+    el('p', { class: 'banda acento', text: 'Una vez subido no se puede borrar ni reemplazar, para que sirva como respaldo. Revisa que sea el archivo correcto.' }),
+    evid.nodo, btn
+  ], { completo: true });
 }
 
 function editarSesion({ ses }) {
@@ -1688,8 +1918,11 @@ async function informeSesion(ctx, urlFotos, conclusionTxt) {
     imgs.filter(Boolean).length ? el('div', { class: 'bat-inf-fotos' }, [el('h2', { text: 'Registro fotográfico' }),
       el('div', { class: 'bat-inf-rejilla' }, imgs.filter(Boolean).map(src => el('img', { src })))]) : null,
     el('div', { class: 'pie-informe' }, [
-      ...(ses.archivos || []).map(a => el('p', { text: `Respaldo: ${a.nombre} · SHA-256 ${a.sha256}` })),
-      el('p', { text: 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.' })
+      ...(ses.archivos || []).map(a => el('p', { text: `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
+        + (a.descripcion ? ` (${a.descripcion})` : '') + ` · SHA-256 ${a.sha256}` })),
+      el('p', { text: ses.origen === 'csv'
+        ? 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.'
+        : 'Generado con Volta · Baterías. Las lecturas se cargaron a mano desde el respaldo indicado y se conservan sin modificar.' })
     ]),
     el('table', { class: 'bat-firmas' }, [el('tbody', {}, [el('tr', {}, [
       el('td', { html: `${esc(ses.tecnico || '')}<br><small>Realizó</small>` }), el('td', { html: '<br><small>Revisó</small>' })])])])
@@ -2492,7 +2725,7 @@ function sugerirTagSistema(tipo, usados) {
 window.BAT = {
   alIniciar,
   acceso: () => acceso.ver,
-  titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar mediciones', bat_ficha: 'Equipo', bat_sesion: 'Medición',
+  titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar CSV del tester', bat_ficha: 'Equipo', bat_sesion: 'Medición',
     bat_unidades: 'Inventario de baterías', bat_unidad: 'Batería',
     bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_accesos: 'Accesos a Baterías' },
   anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_accesos', 'bat_unidades', 'bat_unidad'],

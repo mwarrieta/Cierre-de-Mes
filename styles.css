@@ -1969,7 +1969,13 @@ input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 
 .bat-campo-corto{max-width:320px}
 .bat-campo-corto label{margin:0}
-.bat-sincsv{border:1px solid var(--line);border-radius:var(--radio);padding:10px 12px;margin-top:14px;background:var(--surface)}
-.bat-sincsv summary{cursor:pointer;font-weight:600}
-.bat-sincsv .fila{align-items:flex-end;gap:10px}
-.bat-sincsv label{margin:0;min-width:240px}
+
+/* Elegir entre dos caminos (CSV del tester o a mano): tarjetas grandes, que
+   en el celular se tocan sin apuntar y en el PC se leen de una pasada. */
+.bat-opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:4px}
+.bat-opcion{display:flex;flex-direction:column;gap:6px;text-align:left;cursor:pointer;
+  border:1px solid var(--line);border-radius:var(--radio);padding:14px 16px;background:var(--surface);
+  font:inherit;color:inherit;transition:border-color .12s,background .12s}
+.bat-opcion b{font-size:16px}
+.bat-opcion small{font-size:13px;color:var(--ink-3);line-height:1.45}
+.bat-opcion:hover,.bat-opcion:focus-visible{border-color:var(--acento);background:var(--acento-suave)}

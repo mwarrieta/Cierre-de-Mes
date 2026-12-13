@@ -1846,6 +1846,12 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 .bat-dibujo .bat-con{stroke:var(--ink-3);stroke-width:2}
 .bat-dibujo .bat-cad{font:700 12px system-ui,sans-serif;fill:var(--ink-3)}
 .bat-dibujo .bat-borne{font:700 18px system-ui,sans-serif;fill:var(--ink-2);text-anchor:middle}
+/* Dentro de la ficha del banco el gráfico acompaña al dibujo del rack: si se
+   queda en los 900 px de .figura, el rack ocupa toda la pantalla y el gráfico
+   la mitad, y la tendencia se aplasta contra el borde derecho. */
+.bat-banco .figura.bat-graf-ancho{max-width:none}
+.bat-graf-ancho .grafico{max-height:min(46vh,420px)}
+
 .bat-graf .bat-limite{stroke:var(--bad);stroke-width:1.4;stroke-dasharray:6 4}
 .bat-graf .bat-limite-txt{font-size:10.5px;fill:var(--bad);text-anchor:end}
 .bat-leyenda{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;color:var(--ink-2)}

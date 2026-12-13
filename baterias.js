@@ -174,10 +174,19 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
     }
 
     if (Number.isFinite(v)) {
+      // El voltaje solo dice algo del estado de una batería cuando todas están
+      // en la misma situación eléctrica: en flotación estabilizada o en reposo.
+      // Con el cargador recuperando el banco, o en descarga, cada batería toma
+      // la carga a su ritmo y la dispersión es normal: juzgarla ahí marca como
+      // falla a baterías sanas, sobre todo en un banco recién instalado.
+      const vJuzga = condicion === 'flotacion' || condicion === 'reposo';
       if (vs.length >= 3 && vProm) {
         o.dv = v - vProm;
         const a = Math.abs(o.dv);
-        if (a > 0.6 * k) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
+        if (!vJuzga) {
+          if (a > 0.6 * k) o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco, pero el banco no estaba en flotación estabilizada: no se toma como criterio`);
+        }
+        else if (a > 0.6 * k) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
         else if (a > 0.3 * k) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
       }
       if (condicion === 'reposo') {
@@ -477,10 +486,10 @@ function dibujoBanco(b, analisis, { compacto = false } = {}) {
 
 /* Gráfico de líneas de la resistencia en el tiempo, una línea por posición.
    series: [{ nombre, puntos: [{ t, r, estado }] }] */
-function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo', limite = null, alto = 260, unidad = 'mΩ', cortes = [] } = {}) {
+function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo', limite = null, alto = 260, unidad = 'mΩ', cortes = [], ancho = 760, clase = null } = {}) {
   const pts = series.flatMap(s => s.puntos).filter(p => Number.isFinite(p.r));
   if (!pts.length) return el('p', { class: 'vacio', text: 'Todavía no hay mediciones para graficar.' });
-  const W = 760, H = alto, ml = 46, mr = 16, mt = 14, mb = 30;
+  const W = ancho, H = alto, ml = 46, mr = 16, mt = 14, mb = 30;
   let t0 = Math.min(...pts.map(p => p.t)), t1 = Math.max(...pts.map(p => p.t));
   if (t1 - t0 < 86400e3) { t0 -= 15 * 86400e3; t1 += 15 * 86400e3; }
   // los valores "re-medir" (mal contacto) aplastan el gráfico: el eje se corta en 3× la mediana
@@ -498,10 +507,11 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
   const fechas = [...new Set(pts.map(p => p.t))].sort((a, b) => a - b);
   // dos mediciones del mismo día quedan una encima de otra si el eje dice el
   // mes: cuando hay fechas que comparten mes se rotula con el día.
-  const porMes = new Set(fechas.map(t => fMes(new Date(t).toISOString())));
-  const rotulo = t => porMes.size < fechas.length
-    ? new Date(t).toLocaleDateString('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: 'short' })
-    : fMes(new Date(t).toISOString());
+  const porDia = t => new Date(t).toLocaleDateString('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: 'short' });
+  const porHora = t => porDia(t) + ' ' + new Date(t).toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit' });
+  const unicos = f => new Set(fechas.map(f)).size === fechas.length;
+  const rotulo = unicos(t => fMes(new Date(t).toISOString())) ? (t => fMes(new Date(t).toISOString()))
+    : unicos(porDia) ? porDia : porHora;
   const paso = Math.max(1, Math.ceil(fechas.length / 7));
   fechas.forEach((t, i) => { if (i % paso === 0 || i === fechas.length - 1)
     svg.append(S_('text', { x: X(t), y: H - 10, class: 'ejeX', style: fechas.length > 1 && i === fechas.length - 1 ? 'text-anchor:end' : (i === 0 && fechas.length > 1 ? 'text-anchor:start' : null) },
@@ -543,7 +553,7 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
   });
   const ley = el('div', { class: 'bat-leyenda' }, series.filter(s => s.puntos.length).map((s, i) =>
     el('span', {}, [el('i', { style: `background:${s.color || paleta[i % paleta.length]}` }), document.createTextNode(s.nombre)])));
-  return el('figure', { class: 'figura' }, [el('figcaption', { text: titulo }), svg, series.length > 1 ? ley : null]);
+  return el('figure', { class: 'figura' + (clase ? ' ' + clase : '') }, [el('figcaption', { text: titulo }), svg, series.length > 1 ? ley : null]);
 }
 
 /* ===================================================================
@@ -1008,7 +1018,7 @@ function bloqueBanco(sis, b, sesiones, inst) {
     ult ? el('p', { class: 'ayuda', html: `Última medición: <b>${esc(fFechaHora(ult.fecha))}</b> · ${esc(CONDICIONES[ult.condicion]?.[0] || '')} · estado ${esc(ESTADO_TXT[an.resumen.estado])}` })
         : el('p', { class: 'banda warn', text: 'Este banco todavía no tiene mediciones.' }),
     el('div', { class: 'bat-dibujo-caja' }, [dibujoBanco(b, an)]),
-    series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, cortes }) : null,
+    series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, cortes, ancho: 1280, alto: 300, clase: 'bat-graf-ancho' }) : null,
     tabla(['Pos.', 'TAG', b.n_paralelo > 1 ? 'Cadena · lugar' : 'Lugar', 'Batería (serie)', 'Instalada', 'Última R', 'Último V', 'Estado', 'Tendencia', ''], filas, { etiquetas: true })
   ]);
 }

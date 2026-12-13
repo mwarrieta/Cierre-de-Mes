@@ -323,17 +323,16 @@ const aFecha = v => new Date(String(v).length === 10 ? v + 'T12:00:00' : v);
 // Un control de pantalla da hora local o solo el día; a la base va siempre ISO.
 const aMomentoISO = v => (v ? new Date(String(v).length === 10 ? v + 'T00:00:00' : v) : new Date()).toISOString();
 const ahoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const edadTxt = desde => {
-  if (!desde) return '—';
-  const m = Math.floor((Date.now() - aFecha(desde)) / (30.44 * 86400e3));
+const lapsoTxt = dias => {
+  if (dias < 1) return 'hoy';
+  if (dias < 45) return dias === 1 ? '1 día' : `${dias} días`;
+  const m = Math.round(dias / 30.44);
   return m < 12 ? `${m} meses` : `${(m / 12).toLocaleString('es-CL', { maximumFractionDigits: 1 })} años`;
 };
+const edadTxt = desde => desde ? lapsoTxt(Math.floor((Date.now() - aFecha(desde)) / 86400e3)) : '—';
 // mismo día en los dos extremos → la hora es lo único que los distingue
 const fMomento = (iso, otro) => (otro && fFecha(iso) === fFecha(otro)) ? fFechaHora(iso) : fFecha(iso);
-const duracionTxt = (desde, hasta) => {
-  const m = Math.round((new Date(hasta) - new Date(desde)) / (30.44 * 86400e3));
-  return m < 12 ? `${m} meses` : `${(m / 12).toLocaleString('es-CL', { maximumFractionDigits: 1 })} años`;
-};
+const duracionTxt = (desde, hasta) => lapsoTxt(Math.round((new Date(hasta) - aFecha(desde)) / 86400e3));
 const descripcionBanco = b => [
   banco.config(b), b.v_unidad ? `${n1(b.v_unidad)} V` : null, b.ah_unidad ? `${n1(b.ah_unidad)} Ah por batería` : null
 ].filter(Boolean).join(' · ');
@@ -513,17 +512,29 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
   const rotulo = unicos(t => fMes(new Date(t).toISOString())) ? (t => fMes(new Date(t).toISOString()))
     : unicos(porDia) ? porDia : porHora;
   const paso = Math.max(1, Math.ceil(fechas.length / 7));
-  fechas.forEach((t, i) => { if (i % paso === 0 || i === fechas.length - 1)
+  let ultimoX = -1e9;
+  fechas.forEach((t, i) => {
+    if (i % paso !== 0 && i !== fechas.length - 1) return;
+    // dos mediciones del mismo día quedan a milímetros: se rotula una
+    if (i !== fechas.length - 1 && X(t) - ultimoX < 70) return;
+    ultimoX = X(t);
     svg.append(S_('text', { x: X(t), y: H - 10, class: 'ejeX', style: fechas.length > 1 && i === fechas.length - 1 ? 'text-anchor:end' : (i === 0 && fechas.length > 1 ? 'text-anchor:start' : null) },
-      [document.createTextNode(rotulo(t))])); });
+      [document.createTextNode(rotulo(t))]));
+  });
 
   // Marca de reemplazo: lo que hay antes y lo que hay después son baterías
   // distintas, así que la línea no debe cruzarla ni parecer una tendencia.
-  const cs = [...new Set(cortes.map(c => new Date(c).getTime()))].filter(t => t > t0 && t < t1).sort((a, b) => a - b);
+  // Para partir las series vale cualquier corte dentro del rango, incluido el
+  // que cae junto a la última medición: es el caso de medir y cambiar el mismo
+  // día, y si se descartaba la curva volvía a unir dos bancos distintos.
+  const cs = [...new Set(cortes.map(c => new Date(c).getTime()))].filter(t => t > t0 && t <= t1).sort((a, b) => a - b);
   for (const t of cs) {
     svg.append(S_('line', { x1: X(t), x2: X(t), y1: mt, y2: H - mb, class: 'bat-corte' }));
-    const tx = S_('text', { x: X(t) - 4, y: mt + 10, class: 'bat-corte-txt', style: 'text-anchor:end' },
-      [document.createTextNode('cambio de banco')]);
+    // si el cambio cae junto al borde derecho (medir y cambiar el mismo día)
+    // el rótulo se pone hacia adentro para que no se salga de la lámina
+    const pegado = X(t) > W - mr - 110;
+    const tx = S_('text', { x: X(t) + (pegado ? -5 : 5), y: mt + 10, class: 'bat-corte-txt',
+      style: pegado ? 'text-anchor:end' : 'text-anchor:start' }, [document.createTextNode('cambio de banco')]);
     tx.append(S_('title', {}, [document.createTextNode(`Reemplazo · ${fFechaHora(new Date(t).toISOString())}`)]));
     svg.append(tx);
   }
@@ -551,8 +562,13 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
       svg.append(c);
     }
   });
-  const ley = el('div', { class: 'bat-leyenda' }, series.filter(s => s.puntos.length).map((s, i) =>
-    el('span', {}, [el('i', { style: `background:${s.color || paleta[i % paleta.length]}` }), document.createTextNode(s.nombre)])));
+  const conDatos = series.filter(s => s.puntos.length);
+  // con muchas posiciones la leyenda ocupa más que el gráfico y no se usa:
+  // para identificar una línea está el tooltip de cada punto.
+  const ley = conDatos.length > 8
+    ? el('p', { class: 'bat-leyenda-nota', text: `Una línea por posición (${conDatos.length} en total). Pasa el cursor sobre un punto para ver de qué posición y batería es.` })
+    : el('div', { class: 'bat-leyenda' }, conDatos.map((s, i) =>
+        el('span', {}, [el('i', { style: `background:${s.color || paleta[i % paleta.length]}` }), document.createTextNode(s.nombre)])));
   return el('figure', { class: 'figura' + (clase ? ' ' + clase : '') }, [el('figcaption', { text: titulo }), svg, series.length > 1 ? ley : null]);
 }
 
@@ -693,18 +709,24 @@ const numInput = (v, extra = {}) => el('input', { type: 'text', inputmode: 'deci
 async function editarSistema(sis, alGuardar) {
   const nuevo = !sis;
   // Los TAG no se pueden repetir: el de un equipo nuevo se propone libre.
-  let usados = [];
-  if (nuevo) {
-    const { data } = await q('sistemas').select('tag');
-    usados = (data || []).map(x => x.tag);
+  // Las ubicaciones ya escritas se ofrecen como sugerencia: si no, el mismo
+  // lugar termina escrito de tres maneras y nada se puede agrupar después.
+  let usados = [], lugares = [];
+  {
+    const { data } = await q('sistemas').select('tag, ubicacion');
+    if (nuevo) usados = (data || []).map(x => x.tag);
+    lugares = [...new Set((data || []).map(x => x.ubicacion).filter(Boolean))].sort();
   }
   const sitios = Object.fromEntries((S.catalogo?.sitios || []).map(x => [x.id, x.nombre]));
+  const haySitios = Object.keys(sitios).length > 0;
+  const listaLugares = el('datalist', { id: 'bat-lugares' }, lugares.map(x => el('option', { value: x })));
   const f = {
     tag: el('input', { value: sis?.tag || '', placeholder: 'Ej.: UPS-001' }),
     nombre: el('input', { value: sis?.nombre || '', placeholder: 'Ej.: UPS Repetidora cerro' }),
     tipo: selectDe(TIPOS, sis?.tipo || 'ups'),
     sitio: selectDe(sitios, sis?.sitio_id ?? '', '— sin sitio —'),
-    ubicacion: el('input', { value: sis?.ubicacion || '', placeholder: 'Sala, contenedor, cerro…' }),
+    ubicacion: el('input', { value: sis?.ubicacion || '', placeholder: 'Sala, contenedor, cerro…',
+      list: 'bat-lugares', autocomplete: 'off' }),
     marca: el('input', { value: sis?.marca || '' }), modelo: el('input', { value: sis?.modelo || '' }),
     serie: el('input', { value: sis?.n_serie || '' }),
     kva: numInput(sis?.potencia_kva), vdc: numInput(sis?.v_dc_nominal),
@@ -715,8 +737,14 @@ async function editarSistema(sis, alGuardar) {
   };
   const cuerpo = el('div', { class: 'bat-form' }, [
     el('div', { class: 'bat-2col' }, [campo('TAG *', f.tag, 'Código corto y único. Las posiciones del banco lo usan: UPS-001-B03'), campo('Nombre *', f.nombre)]),
-    el('div', { class: 'bat-2col' }, [campo('Tipo', f.tipo), campo('Sitio', f.sitio)]),
-    campo('Ubicación', f.ubicacion),
+    // El sitio viene del catálogo de Cierre de Mes, que lo dio de baja: si no
+    // hay ninguno que elegir, el desplegable solo estorba y se esconde.
+    haySitios ? el('div', { class: 'bat-2col' }, [campo('Tipo', f.tipo), campo('Sitio', f.sitio)])
+              : el('div', { class: 'bat-2col' }, [campo('Tipo', f.tipo)]),
+    campo('Ubicación', f.ubicacion, lugares.length
+      ? `Empieza a escribir y te propone las que ya usaste: ${lugares.slice(0, 3).join(' · ')}${lugares.length > 3 ? '…' : ''}. Repetir la misma forma permite agrupar después.`
+      : 'Escríbela siempre igual: es lo que permite agrupar los equipos de un mismo lugar.'),
+    listaLugares,
     el('div', { class: 'bat-3col' }, [campo('Marca', f.marca), campo('Modelo', f.modelo), campo('N° de serie', f.serie)]),
     el('div', { class: 'bat-2col' }, [campo('Potencia (kVA)', f.kva), campo('Voltaje DC nominal del equipo (V)', f.vdc, 'Lo que espera el inversor o el controlador: 24, 48, 192…')]),
     campo('Qué respalda', f.cargas),
@@ -937,9 +965,12 @@ async function vistaFicha(c) {
       el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirSesion(s.id) })];
   })) : el('p', { class: 'vacio', text: 'Sin mediciones todavía. Cárgalas con "+ Nueva medición": del CSV del tester o escritas a mano.' });
 
-  const tablaEv = (eventos || []).length ? tabla(['Fecha', 'Tipo', 'Descripción', ''], eventos.map(e => [
-    fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion,
-    acceso.editar && e.tipo !== 'reemplazo' ? el('button', { class: 'btn chico', text: 'Borrar', onclick: async () => {
+  const evVista = agruparEventos(eventos || []);
+  const tablaEv = evVista.length ? tabla(['Fecha', 'Tipo', 'Qué pasó', ''], evVista.map(e => [
+    fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo,
+    e.agrupado ? el('span', {}, [document.createTextNode(e.descripcion),
+      el('small', { class: 'bat-sub', text: `${e.agrupado} movimientos agrupados` })]) : e.descripcion,
+    acceso.editar && !e.agrupado && !['reemplazo', 'instalacion', 'retiro'].includes(e.tipo) ? el('button', { class: 'btn chico', text: 'Borrar', onclick: async () => {
       if (!confirm('¿Borrar este evento?')) return;
       const r = await q('eventos').delete().eq('id', e.id);
       if (r.error) return toast(r.error.message, true);
@@ -1920,106 +1951,276 @@ async function fotosDataUrl(fotos) {
   return datas.filter(Boolean);
 }
 
-async function informeSesion(ctx, urlFotos, conclusionTxt) {
+/* Una franja arriba con el veredicto: lo primero que ve quien recibe el
+   informe tiene que ser si hay algo que hacer, no los datos administrativos. */
+function franjaVeredicto(estado, titulo, detalle) {
+  return el('div', { class: 'bat-veredicto ' + (ESTADO_CLASE[estado] || 'neutro') }, [
+    el('b', { text: titulo }), detalle ? el('span', { text: detalle }) : null
+  ]);
+}
+
+/* El cambio de un banco completo deja un evento por posición: veinte líneas
+   que dicen lo mismo. Para leer se juntan en una. */
+function agruparEventos(eventos) {
+  const sueltos = [], grupos = new Map();
+  for (const e of eventos) {
+    const agrupable = e.posicion_id && ['reemplazo', 'instalacion', 'retiro'].includes(e.tipo);
+    if (!agrupable) { sueltos.push(e); continue; }
+    const k = `${e.fecha}|${e.tipo}`;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(e);
+  }
+  const rango = a => !a.length ? null : a.length === 1 ? a[0] : `${a[0]} a ${a[a.length - 1]}`;
+  const saca = (lista, re) => [...new Set(lista.flatMap(e => [...String(e.descripcion).matchAll(re)].map(m => m[1])))].sort();
+  for (const [k, lista] of grupos) {
+    if (lista.length < 3) { sueltos.push(...lista); continue; }
+    const [fecha, tipo] = k.split('|');
+    const pos = lista.map(e => Number((String(e.descripcion).match(/^Posición (\d+)/) || [])[1])).filter(Boolean).sort((a, b) => a - b);
+    const donde = pos.length ? ` (posiciones ${pos[0]} a ${pos[pos.length - 1]})` : '';
+    const salen = saca(lista, /sale (BAT-\d+)/g), entran = saca(lista, /entra (BAT-\d+)/g);
+    const todas = saca(lista, /(BAT-\d+)/g);
+    const motivo = (String(lista[0].descripcion).match(/Motivo: (.+?)\.?$/) || [])[1];
+    const txt = tipo === 'reemplazo'
+      ? `Reemplazo de ${lista.length} baterías${donde}: salen ${rango(salen) || '—'}, entran ${rango(entran) || '—'}.`
+      : tipo === 'instalacion'
+        ? `Instalación de ${lista.length} baterías${donde}: ${rango(todas) || '—'}.`
+        : `Retiro de ${lista.length} baterías${donde}: ${rango(todas) || '—'}.`;
+    sueltos.push({ id: 'g' + k, fecha, tipo, agrupado: lista.length,
+      descripcion: txt + (motivo ? ` Motivo: ${motivo}.` : '') });
+  }
+  return sueltos.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+}
+
+/* Los bancos que ha tenido este equipo, uno por tanda de instalación.
+   Es la pregunta que más se hace jefatura: cuánto me duró el banco anterior. */
+function generacionesBanco(b, inst) {
+  const mias = inst.filter(i => b.posiciones.some(p => p.id === i.posicion_id));
+  const porDesde = new Map();
+  for (const i of mias) {
+    const k = new Date(i.desde).toISOString();
+    if (!porDesde.has(k)) porDesde.set(k, []);
+    porDesde.get(k).push(i);
+  }
+  return [...porDesde.entries()].sort((x, y) => new Date(x[0]) - new Date(y[0])).map(([desde, lista]) => {
+    const u = lista[0].unidad || {};
+    const cerradas = lista.filter(i => i.hasta);
+    const hasta = cerradas.length === lista.length ? cerradas.map(i => i.hasta).sort().pop() : null;
+    const tags = lista.map(i => i.unidad?.tag).filter(Boolean).sort();
+    return { desde, hasta, n: lista.length,
+      bateria: [u.marca, u.modelo].filter(Boolean).join(' ') || '—',
+      tags: !tags.length ? '—' : tags.length === 1 ? tags[0] : `${tags[0]} a ${tags[tags.length - 1]}`,
+      motivo: lista.find(i => i.motivo_retiro)?.motivo_retiro || null };
+  });
+}
+
+/* ---------------------------------------------- informe de levantamiento */
+function partesSesion(ctx, imgs, conclusionTxt) {
   const { ses, b, sis, an, anterior, anAnt, unidades } = ctx;
   const r = an.resumen;
   const filaAnt = new Map((anAnt?.filas || []).map(f => [f.posicion_id, f]));
   const sitio = (S.catalogo?.sitios || []).find(x => x.id === sis.sitio_id)?.nombre;
-  // las fotos se convierten a dataURL para que alcancen a pintarse antes de imprimir
-  const imgs = await Promise.all(urlFotos.filter(f => f.url).map(f => fetch(f.url).then(r => r.blob()).then(bl => new Promise(ok => {
-    const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(bl);
-  })).catch(() => null)));
+  const c = r.cuenta;
+  const aAtender = c.falla + c.revisar;
+  const titulo = aAtender ? `${aAtender} ${aAtender === 1 ? 'batería' : 'baterías'} para reemplazar o re-medir`
+    : c.aviso ? `${c.aviso} ${c.aviso === 1 ? 'batería' : 'baterías'} para vigilar`
+    : 'Banco conforme';
+  const detalle = [`${c.ok} de ${r.n + c.sin_dato} bien`, `mediana ${nD(r.rMed, 2)} mΩ`,
+    c.sin_dato ? `${c.sin_dato} sin dato` : null].filter(Boolean).join(' · ');
 
-  const hoja = el('div', { class: 'hoja-informe bat-informe' }, [
-    cabecera('Informe de medición de baterías', `${sis.tag} · ${sis.nombre} — ${b.nombre} — ${fFechaHora(ses.fecha)}`),
-    el('h2', { text: 'Equipo y medición' }),
-    datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]], ['Sitio', sitio], ['Ubicación', sis.ubicacion],
-      ['Marca / modelo', [sis.marca, sis.modelo].filter(Boolean).join(' ')], ['Potencia', sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null],
-      ['Banco', `${b.nombre}: ${descripcionBanco(b)}`], ['Nominal', nominalBanco(b)], ['Tecnología', QUIMICAS[b.quimica]],
-      ['Baterías', [b.marca, b.modelo].filter(Boolean).join(' ')], ['Respalda', sis.cargas], ['Criticidad', CRITICIDAD[sis.criticidad]],
-      ['Fecha', fFechaHora(ses.fecha)], ['Condición', CONDICIONES[ses.condicion]?.[0]], ['Técnico', ses.tecnico],
-      ['Instrumento', ses.origen === 'csv' ? 'Fluke BT521 (CSV)' : 'Ingreso manual'],
-      ['T. ambiente', ses.temp_ambiente !== null ? `${n1(ses.temp_ambiente)} °C` : null], ['V del banco', ses.v_banco !== null ? `${n1(ses.v_banco)} V` : null],
-      ['I de la carga', ses.i_carga !== null ? `${n1(ses.i_carga)} A` : null], ['I de flotación', ses.i_flotacion !== null ? `${n1(ses.i_flotacion)} A` : null]]),
-    el('h2', { text: `Resultado: ${ESTADO_TXT[r.estado]}` }),
+  const conFotos = imgs.filter(Boolean).length > 0;
+  const pie = el('div', { class: 'pie-informe' }, [
+    el('p', { text: [`${sis.tag} · ${sis.nombre}`, TIPOS[sis.tipo], sitio,
+      // el nombre del equipo suele traer ya la ubicación: no se repite
+      sis.ubicacion && !String(sis.nombre || '').toLowerCase().includes(String(sis.ubicacion).toLowerCase()) ? sis.ubicacion : null,
+      sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null, sis.cargas ? `respalda: ${sis.cargas}` : null,
+      `criticidad ${(CRITICIDAD[sis.criticidad] || '').toLowerCase()}`].filter(Boolean).join(' · ') }),
+    el('p', { text: [`${b.nombre}: ${descripcionBanco(b)} → ${nominalBanco(b)}`, QUIMICAS[b.quimica],
+      [b.marca, b.modelo].filter(Boolean).join(' ') || null].filter(Boolean).join(' · ') }),
+    el('p', { text: [`Condición: ${CONDICIONES[ses.condicion]?.[0] || ses.condicion}`,
+      `técnico: ${ses.tecnico || '—'}`, `instrumento: ${ses.origen === 'csv' ? 'Fluke BT521 (CSV)' : 'ingreso manual'}`,
+      ses.temp_ambiente !== null ? `T. ambiente ${n1(ses.temp_ambiente)} °C` : null,
+      ses.v_banco !== null ? `V del banco ${n1(ses.v_banco)} V` : null,
+      ses.i_carga !== null ? `I de carga ${n1(ses.i_carga)} A` : null,
+      ses.i_flotacion !== null ? `I de flotación ${n1(ses.i_flotacion)} A` : null].filter(Boolean).join(' · ') }),
+    el('p', { text: `Criterio: cada batería se compara con la mediana del banco y con su propia primera medición${Number(b.r_ref_mohm) > 0 ? ` (o la referencia del fabricante, ${n1(b.r_ref_mohm)} mΩ)` : ''}. Vigilar desde +${b.umbral_aviso_pct} % de resistencia; reemplazar desde +${b.umbral_falla_pct} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo. Medición anterior: ${anterior ? fFechaHora(anterior.fecha) : 'no hay, esta queda como línea base'}.` }),
+    ...(ses.archivos || []).map(a => el('p', { text: `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
+      + (a.descripcion ? ` (${a.descripcion})` : '') + ` · SHA-256 ${a.sha256}` })),
+    el('p', { text: ses.origen === 'csv'
+      ? 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.'
+      : 'Generado con Volta · Baterías. Las lecturas se cargaron a mano desde el respaldo indicado y se conservan sin modificar.' })
+  ]);
+
+  return [
+    cabecera('Levantamiento de banco de baterías', `${sis.tag} · ${sis.nombre} — ${b.nombre} — ${fFechaHora(ses.fecha)}`),
+    franjaVeredicto(r.estado, titulo, detalle),
     el('div', { class: 'kpis' }, [
       kpi(`${nD(r.rMed, 2)} mΩ`, 'resistencia mediana'), kpi(`${nD(r.rMin, 2)}–${nD(r.rMax, 2)} mΩ`, 'mínima–máxima'),
       kpi(r.cv === null ? '—' : `${Math.round(r.cv * 100)} %`, 'dispersión'),
-      ...Object.entries(r.vCadenas).map(([cad, v]) => kpi(`${nD(v, 2)} V`, b.n_paralelo > 1 ? `cadena ${cad}` : 'suma de la cadena')),
-      kpi(`${r.cuenta.ok} / ${r.cuenta.aviso} / ${r.cuenta.falla + r.cuenta.revisar}`, 'bien / vigilar / reemplazar o re-medir')
+      ...Object.entries(r.vCadenas).map(([cad, v]) => kpi(`${nD(v, 2)} V`, b.n_paralelo > 1 ? `cadena ${cad}` : 'suma de la cadena'))
     ]),
     el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
     el('h2', { text: 'Lecturas por posición' }),
-    tablaInf(['Pos.', 'TAG', 'Batería', 'mΩ', 'Δ banco', 'Δ base', 'Δ anterior', 'V', '°C', 'Estado', 'Observación'], an.filas.map(f => {
+    tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'mΩ', 'Δ banco', 'Δ base', 'Δ anterior', 'V', 'Estado', 'Observación'], an.filas.map(f => {
       const pa = filaAnt.get(f.posicion_id);
       const d = pa && Number.isFinite(pa.r_mohm) && Number.isFinite(f.r_mohm) && pa.estado !== 'revisar' ? f.r_mohm / pa.r_mohm - 1 : null;
       const rv = f.estado === 'revisar';
-      return [String(f.orden ?? '?'), f.tag, unidades.get(f.unidad_id)?.n_serie || '—', nD(f.r_mohm, 2),
+      const u = unidades.get(f.unidad_id);
+      return [String(f.orden ?? '?'), f.tag, u?.tag || '—', u?.n_serie || '—', nD(f.r_mohm, 2),
         rv ? `${Math.round(f.r_mohm / r.rMed)}×` : pctTxt(f.dev_banco),
-        rv || f.incr_base === null ? '—' : pctTxt(f.incr_base), rv || d === null ? '—' : pctTxt(d), nD(f.vdc, 2), n1(f.temp_c),
+        rv || f.incr_base === null ? '—' : pctTxt(f.incr_base), rv || d === null ? '—' : pctTxt(d), nD(f.vdc, 2),
         ESTADO_TXT[f.estado], f.motivos.join('; ') || ''];
-    }), [3, 4, 5, 6, 7, 8]),
-    el('p', { class: 'ayuda', text: `Criterio: cada batería se compara con la mediana del banco y con su propia primera medición${Number(b.r_ref_mohm) > 0 ? ` (o la referencia del fabricante, ${n1(b.r_ref_mohm)} mΩ)` : ''}. Vigilar desde +${b.umbral_aviso_pct} % de resistencia; reemplazar desde +${b.umbral_falla_pct} %. Medición anterior: ${anterior ? fFecha(anterior.fecha) : 'no hay (esta queda como línea base)'}.` }),
-    ses.observaciones ? el('div', {}, [el('h2', { text: 'Observaciones' }), el('p', { text: ses.observaciones })]) : null,
+    }), [4, 5, 6, 7, 8]),
+    ses.observaciones ? el('div', { class: 'bat-inf-obs' }, [el('h2', { text: 'Observaciones del trabajo' }), el('p', { text: ses.observaciones })]) : null,
     el('h2', { text: 'Conclusión y recomendación' }),
     el('p', { class: 'bat-inf-concl', text: conclusionTxt || ses.conclusiones || sugerirConclusion(ctx) }),
-    imgs.filter(Boolean).length ? el('div', { class: 'bat-inf-fotos' }, [el('h2', { text: 'Registro fotográfico' }),
-      el('div', { class: 'bat-inf-rejilla' }, imgs.filter(Boolean).map(src => el('img', { src })))]) : null,
-    el('div', { class: 'pie-informe' }, [
-      ...(ses.archivos || []).map(a => el('p', { text: `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
-        + (a.descripcion ? ` (${a.descripcion})` : '') + ` · SHA-256 ${a.sha256}` })),
-      el('p', { text: ses.origen === 'csv'
-        ? 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.'
-        : 'Generado con Volta · Baterías. Las lecturas se cargaron a mano desde el respaldo indicado y se conservan sin modificar.' })
-    ]),
     el('table', { class: 'bat-firmas' }, [el('tbody', {}, [el('tr', {}, [
-      el('td', { html: `${esc(ses.tecnico || '')}<br><small>Realizó</small>` }), el('td', { html: '<br><small>Revisó</small>' })])])])
-  ]);
-  A.imprimirHoja(hoja);
+      el('td', { html: `${esc(ses.tecnico || '')}<br><small>Realizó</small>` }), el('td', { html: '<br><small>Revisó</small>' })])])]),
+    // Sin fotos el pie cierra la única hoja. Con fotos se va al final del
+    // registro fotográfico: si no, estas cinco líneas de letra chica no caben
+    // bajo la tabla de 20 lecturas y se llevan una hoja entera para ellas.
+    conFotos ? null : pie,
+    conFotos ? el('div', { class: 'salto bat-inf-fotos' }, [
+      cabecera('Registro fotográfico', `${sis.tag} · ${sis.nombre} — ${fFechaHora(ses.fecha)}`),
+      el('div', { class: 'bat-inf-rejilla grande' }, imgs.filter(Boolean).map(src => el('img', { src }))),
+      pie
+    ]) : null
+  ].filter(Boolean);
 }
 
-async function informeEquipo(sis, sesiones, inst, eventos) {
+async function informeSesion(ctx, urlFotos, conclusionTxt) {
+  const imgs = await Promise.all(urlFotos.filter(f => f.url).map(f => fetch(f.url).then(r => r.blob()).then(bl => new Promise(ok => {
+    const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(bl);
+  })).catch(() => null)));
+  A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, partesSesion(ctx, imgs, conclusionTxt)));
+}
+
+/* ------------------------------------------------- informe del equipo */
+async function partesEquipo(sis, sesiones, inst, eventos) {
   const sitio = (S.catalogo?.sitios || []).find(x => x.id === sis.sitio_id)?.nombre;
-  const partes = [cabecera('Informe de seguimiento del equipo', `${sis.tag} · ${sis.nombre}`),
-    datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]], ['Sitio', sitio], ['Ubicación', sis.ubicacion],
-      ['Marca / modelo', [sis.marca, sis.modelo].filter(Boolean).join(' ')], ['Respalda', sis.cargas], ['Criticidad', CRITICIDAD[sis.criticidad]],
-      ['Medir cada', `${sis.frecuencia_dias} días`]])];
+  let peor_ = 'sin_dato', ultima = null;
+  for (const b of sis.bancos) {
+    const ses = sesiones.filter(s => s.banco_id === b.id && !s.anulada && s.tipo === 'resistencia');
+    const u = ses[ses.length - 1];
+    if (!u) continue;
+    if (!ultima || u.fecha > ultima) ultima = u.fecha;
+    peor_ = peor(peor_ === 'sin_dato' ? 'ok' : peor_, analizarConHistoria(u, b, sesiones).resumen.estado);
+  }
+  const prox = proximaMedicion(sis, ultima);
+  const titulo = peor_ === 'falla' ? 'Hay baterías para reemplazar'
+    : peor_ === 'revisar' ? 'Hay baterías para re-medir'
+    : peor_ === 'aviso' ? 'Hay baterías para vigilar'
+    : peor_ === 'sin_dato' ? 'Sin mediciones registradas' : 'Equipo conforme';
+  const detalle = [ultima ? `última medición ${fFecha(ultima)}` : null,
+    `próxima ${prox.txt.toLowerCase()}`, `cada ${sis.frecuencia_dias} días`].filter(Boolean).join(' · ');
+
+  // ---- página 1: en qué está parado el equipo hoy
+  const p1 = [
+    cabecera('Informe de equipo · baterías de respaldo', `${sis.tag} · ${sis.nombre}`),
+    franjaVeredicto(prox.vencida && peor_ === 'ok' ? 'aviso' : peor_, titulo, detalle),
+    datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]], ['Sitio', sitio],
+      ['Ubicación', sis.ubicacion], ['Respalda', sis.cargas], ['Criticidad', CRITICIDAD[sis.criticidad]]])
+  ];
+  const p2 = [];
+
   for (const b of sis.bancos) {
     const ses = sesiones.filter(s => s.banco_id === b.id && !s.anulada && s.tipo === 'resistencia');
     const ult = ses[ses.length - 1];
     const an = ult ? analizarConHistoria(ult, b, sesiones) : null;
     const lim = Number(b.r_ref_mohm) > 0 ? Number(b.r_ref_mohm) * (1 + b.umbral_falla_pct / 100) : null;
-    const fotosUlt = ult ? await fotosDataUrl(ult.fotos) : [];
+    const gens = generacionesBanco(b, inst);
+    const actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i]));
+    const cortes = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id)).map(i => i.hasta);
     const series = b.posiciones.map(p => ({ nombre: `Pos. ${p.orden}`, puntos: ses.flatMap(s => (s.lecturas || [])
       .filter(l => l.posicion_id === p.id && !l.descartada && l.r_mohm !== null).map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm) }))) }));
-    const cortes = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id)).map(i => i.hasta);
-    const actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i]));
-    partes.push(
+
+    p1.push(
       el('h2', { text: `${b.nombre} — ${descripcionBanco(b)} → ${nominalBanco(b)}` }),
-      an ? el('p', { text: `Última medición ${fFechaHora(ult.fecha)} · ${CONDICIONES[ult.condicion]?.[0]} · estado ${ESTADO_TXT[an.resumen.estado]} · ${ses.length} mediciones registradas` }) : el('p', { text: 'Sin mediciones.' }),
+      el('p', { text: an
+        ? `${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}. Última medición ${fFechaHora(ult.fecha)} en ${(CONDICIONES[ult.condicion]?.[0] || '').toLowerCase()}: estado ${ESTADO_TXT[an.resumen.estado].toLowerCase()}, mediana ${nD(an.resumen.rMed, 2)} mΩ (${nD(an.resumen.rMin, 2)}–${nD(an.resumen.rMax, 2)}). ${ses.length} ${ses.length === 1 ? 'medición registrada' : 'mediciones registradas'}.`
+        : 'Sin mediciones registradas.' }),
       el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
-      series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 220, cortes }) : null,
-      tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad',
-        ...ses.slice(-6).map((s, i, ar) => ar.some((x, j) => j !== i && fFecha(x.fecha) === fFecha(s.fecha)) ? fFechaHora(s.fecha) : fFecha(s.fecha))],
-        b.posiciones.map(p => {
-          const i = actual.get(p.id);
-          return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—', i ? fFecha(i.desde) : '—', i ? edadTxt(i.desde) : '—',
-            ...ses.slice(-6).map(s => { const l = (s.lecturas || []).find(x => x.posicion_id === p.id && !x.descartada); return l ? nD(l.r_mohm, 2) : '—'; })];
-        }), ses.slice(-6).map((_, i) => 6 + i)),
-      el('p', { class: 'ayuda', text: 'Valores en mΩ; se muestran las últimas 6 mediciones.' }),
-      fotosUlt.length ? el('div', { class: 'bat-inf-fotos' }, [
-        el('h2', { text: `Registro fotográfico (medición del ${fFecha(ult.fecha)})` }),
-        el('div', { class: 'bat-inf-rejilla' }, fotosUlt.map(src => el('img', { src })))
+      series.some(x => x.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 230, cortes, ancho: 980 }) : null,
+      gens.length ? el('div', {}, [
+        el('h2', { text: 'Bancos que ha tenido este equipo' }),
+        tablaInf(['Baterías', 'Modelo', 'Códigos', 'Instalado', 'Retirado', 'Duró', 'Por qué salió'],
+          gens.map(g => [String(g.n), g.bateria, g.tags, fMomento(g.desde, g.hasta),
+            g.hasta ? fMomento(g.hasta, g.desde) : 'en servicio',
+            duracionTxt(g.desde, g.hasta || new Date().toISOString()), g.motivo || '—']), [0])
       ]) : null
     );
+
+    // ---- página 2: la trazabilidad
+    p2.push(
+      el('h2', { text: `${b.nombre} · posiciones y baterías instaladas` }),
+      tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad', 'Última R', 'Estado'],
+        b.posiciones.map(p => {
+          const i = actual.get(p.id);
+          const f = an?.filas.find(x => x.posicion_id === p.id);
+          return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—',
+            i ? fMomento(i.desde) : '—', i ? edadTxt(i.desde) : '—',
+            f && Number.isFinite(f.r_mohm) ? nD(f.r_mohm, 2) : '—', f ? ESTADO_TXT[f.estado] : '—'];
+        }), [0, 6]),
+      ses.length ? el('div', {}, [
+        el('h2', { text: `${b.nombre} · historial de mediciones` }),
+        tablaInf(['Fecha', 'Condición', 'Origen', 'Baterías', 'Lecturas', 'Mediana mΩ', 'Mín–máx', 'Disp.', 'Estado'],
+          [...ses].reverse().map(s => {
+            const a = analizarConHistoria(s, b, sesiones);
+            const tg = [...new Set((s.lecturas || []).map(l => inst.find(i => i.unidad?.id === l.unidad_id)?.unidad?.tag).filter(Boolean))].sort();
+            return [fFechaHora(s.fecha), CONDICIONES[s.condicion]?.[0] || s.condicion,
+              s.origen === 'csv' ? 'CSV' : 'Manual',
+              !tg.length ? '—' : tg.length === 1 ? tg[0] : `${tg[0]} a ${tg[tg.length - 1]}`,
+              String((s.lecturas || []).filter(l => !l.descartada).length),
+              nD(a.resumen.rMed, 2), `${nD(a.resumen.rMin, 2)}–${nD(a.resumen.rMax, 2)}`,
+              a.resumen.cv === null ? '—' : `${Math.round(a.resumen.cv * 100)} %`, ESTADO_TXT[a.resumen.estado]];
+          }), [4, 5, 6, 7])
+      ]) : null
+    );
+
     const retiradas = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id));
-    if (retiradas.length) partes.push(el('h2', { text: 'Baterías retiradas' }), tablaInf(['Pos.', 'Batería', 'N° de serie', 'Instalada', 'Retirada', 'Duró', 'Motivo'],
-      retiradas.map(i => [String(b.posiciones.find(p => p.id === i.posicion_id)?.orden), i.unidad?.tag || '—', i.unidad?.n_serie || '—', fMomento(i.desde, i.hasta), fMomento(i.hasta, i.desde),
-        duracionTxt(i.desde, i.hasta),
-        i.motivo_retiro || '—'])));
+    if (retiradas.length) {
+      const lotes = new Map();
+      for (const i of retiradas) {
+        const k = `${new Date(i.desde).toISOString()}|${new Date(i.hasta).toISOString()}|${i.motivo_retiro || ''}`;
+        if (!lotes.has(k)) lotes.set(k, []);
+        lotes.get(k).push(i);
+      }
+      const filasRet = [];
+      for (const lote of [...lotes.values()].sort((x, y) => new Date(y[0].hasta) - new Date(x[0].hasta))) {
+        const i0 = lote[0];
+        if (lote.length < 3) {
+          for (const i of lote) filasRet.push([String(b.posiciones.find(p => p.id === i.posicion_id)?.orden),
+            i.unidad?.tag || '—', i.unidad?.n_serie || '—', fMomento(i.desde, i.hasta), fMomento(i.hasta, i.desde),
+            duracionTxt(i.desde, i.hasta), i.motivo_retiro || '—']);
+          continue;
+        }
+        const pos = lote.map(i => b.posiciones.find(p => p.id === i.posicion_id)?.orden).filter(Boolean).sort((x, y) => x - y);
+        const tags = lote.map(i => i.unidad?.tag).filter(Boolean).sort();
+        const series = lote.map(i => i.unidad?.n_serie).filter(Boolean);
+        filasRet.push([`${pos[0]} a ${pos[pos.length - 1]}`,
+          tags.length ? `${tags[0]} a ${tags[tags.length - 1]} (${lote.length})` : `${lote.length} baterías`,
+          series.length ? `${series.length} con serie` : '—',
+          fMomento(i0.desde, i0.hasta), fMomento(i0.hasta, i0.desde),
+          duracionTxt(i0.desde, i0.hasta), i0.motivo_retiro || '—']);
+      }
+      p2.push(el('h2', { text: `${b.nombre} · baterías retiradas` }),
+        tablaInf(['Pos.', 'Baterías', 'N° de serie', 'Instaladas', 'Retiradas', 'Duraron', 'Motivo'], filasRet));
+    }
   }
-  if (eventos.length) partes.push(el('h2', { text: 'Historial' }), tablaInf(['Fecha', 'Tipo', 'Descripción'], eventos.map(e => [fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion])));
-  A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, partes));
+
+  const ev = agruparEventos(eventos || []);
+  if (ev.length) p2.push(el('h2', { text: 'Historial del equipo' }),
+    tablaInf(['Fecha', 'Tipo', 'Qué pasó'], ev.map(e => [fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion])));
+
+  p2.push(el('div', { class: 'pie-informe' }, [
+    el('p', { text: `Criterio: cada batería se compara con la mediana de su banco y con su propia primera medición. Vigilar desde +${sis.bancos[0]?.umbral_aviso_pct ?? 20} % de resistencia; reemplazar desde +${sis.bancos[0]?.umbral_falla_pct ?? 40} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo.` }),
+    el('p', { text: 'Generado con Volta · Baterías. El detalle batería por batería de cada fecha está en el informe de levantamiento de esa visita y en la exportación CSV.' })
+  ]));
+
+  return [...p1, el('div', { class: 'salto' }, p2)];
+}
+
+async function informeEquipo(sis, sesiones, inst, eventos) {
+  A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, await partesEquipo(sis, sesiones, inst, eventos)));
 }
 
 function informeFlota(filas) {
@@ -2059,34 +2260,92 @@ function exportarLecturas(sis, sesiones) {
    =================================================================== */
 async function vistaInformes(c) {
   const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando equipos…' })]);
-  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Los informes se abren en una hoja lista para imprimir o guardar como PDF.' }), zona);
+  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Los informes se abren en una hoja lista para imprimir o guardar como PDF. Cada parte empieza en una página nueva, así que puedes armar un solo archivo con todo lo que quieras enviar.' }), zona);
   let sistemas, sesiones;
   try {
     sistemas = await traerSistemas();
     sesiones = await traerSesiones(sistemas.flatMap(s => s.bancos.map(b => b.id)));
   } catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
   const filas = sistemas.filter(s => s.activo !== false).map(s => resumenSistema(s, sesiones));
+
+  // ---------------- armador: equipo + qué levantamientos van adentro
+  const selEq = selectDe(Object.fromEntries(filas.map(x => [x.s.id, `${x.s.tag} · ${x.s.nombre}`])), filas[0]?.s.id);
+  const conGeneral = el('input', { type: 'checkbox', checked: true });
+  const listaLev = el('div', { class: 'bat-lev' });
+  const resumenSel = el('p', { class: 'ayuda' });
+  const btnGen = el('button', { class: 'btn primario grande', text: 'Generar informe' });
+  let cajas = [];
+
+  const pintarResumen = () => {
+    const n = cajas.filter(x => x.caja.checked).length;
+    const partes = [conGeneral.checked ? 'informe de equipo (2 páginas)' : null,
+      n ? `${n} ${n === 1 ? 'levantamiento' : 'levantamientos'} (${n * 2} páginas con fotos)` : null].filter(Boolean);
+    resumenSel.textContent = partes.length ? 'Va a salir un PDF con: ' + partes.join(' + ') + '.' : 'Marca al menos una parte.';
+    btnGen.disabled = !partes.length;
+  };
+
+  const pintarLev = () => {
+    const x = filas.find(f => String(f.s.id) === selEq.value);
+    const ses = sesiones.filter(s => x.s.bancos.some(b => b.id === s.banco_id) && !s.anulada && s.tipo === 'resistencia')
+      .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+    cajas = ses.map((s, i) => {
+      const b = x.s.bancos.find(y => y.id === s.banco_id);
+      const an = b ? analizarConHistoria(s, b, sesiones) : null;
+      const caja = el('input', { type: 'checkbox', checked: i === 0 || null });
+      caja.addEventListener('change', pintarResumen);
+      return { s, caja, nodo: el('label', { class: 'bat-lev-item' }, [caja,
+        el('span', {}, [
+          el('b', { text: fFechaHora(s.fecha) }),
+          el('small', { text: [b?.nombre, CONDICIONES[s.condicion]?.[0], s.origen === 'csv' ? 'CSV del tester' : 'manual',
+            (s.fotos || []).length ? `${(s.fotos || []).length} fotos` : 'sin fotos'].filter(Boolean).join(' · ') })
+        ]),
+        an ? pill(an.resumen.estado) : pill('sin_dato')]) };
+    });
+    poner(listaLev, cajas.length ? el('div', {}, cajas.map(x => x.nodo))
+      : el('p', { class: 'vacio', text: 'Este equipo todavía no tiene mediciones.' }));
+    pintarResumen();
+  };
+  selEq.addEventListener('change', pintarLev);
+  conGeneral.addEventListener('change', pintarResumen);
+
+  btnGen.onclick = async () => {
+    const x = filas.find(f => String(f.s.id) === selEq.value);
+    const elegidas = cajas.filter(y => y.caja.checked).map(y => y.s).sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
+    btnGen.disabled = true; btnGen.textContent = 'Armando el informe…';
+    try {
+      const partes = [];
+      if (conGeneral.checked) {
+        const d = await cargarFicha(x.s.id);
+        partes.push(...await partesEquipo(d.sis, d.sesiones, d.inst, d.eventos));
+      }
+      for (const s of elegidas) {
+        const ctx = await cargarContextoSesion(s.id);
+        const imgs = await fotosDataUrl(ctx.ses.fotos);
+        const bloque = partesSesion(ctx, imgs, null);
+        // cada levantamiento parte en página nueva, salvo que sea lo primero
+        partes.push(el('div', { class: partes.length ? 'salto' : null }, bloque));
+      }
+      A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, partes));
+    } catch (e) { toast('No se pudo generar: ' + e.message, true); }
+    finally { btnGen.disabled = false; btnGen.textContent = 'Generar informe'; pintarResumen(); }
+  };
+
   poner(zona,
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Informe de un equipo' }),
+      el('p', { class: 'ayuda', text: 'El informe de equipo abre con el veredicto y la vida de los bancos, y deja la trazabilidad en la segunda página. Cada levantamiento que marques se agrega como una hoja aparte con sus lecturas, su conclusión y sus fotos.' }),
+      el('div', { class: 'bat-2col' }, [campo('Equipo', selEq)]),
+      el('label', { class: 'fila' }, [conGeneral, el('span', { text: 'Incluir el informe de equipo (estado actual, vida de los bancos y trazabilidad)' })]),
+      el('h3', { text: 'Levantamientos', style: 'margin-top:16px' }),
+      el('p', { class: 'ayuda', text: 'Marca las visitas que quieras adjuntar. Por ejemplo, la medición que motivó un cambio y la del banco nuevo.' }),
+      listaLev, resumenSel, btnGen
+    ]),
     el('section', { class: 'seccion' }, [
       el('h2', { text: 'Estado general de todos los equipos' }),
       el('p', { class: 'ayuda', text: 'Una hoja con el estado de cada equipo: cuáles tienen baterías para vigilar o reemplazar y cuáles tienen la medición vencida.' }),
-      el('button', { class: 'btn primario', text: 'Generar informe de estado general', disabled: !filas.length || null, onclick: () => informeFlota(filas) })
-    ]),
-    el('section', { class: 'seccion' }, [
-      el('h2', { text: 'Informe de un equipo' }),
-      el('p', { class: 'ayuda', text: 'Historia completa: mediciones, tendencias, reemplazos y eventos. El informe de una sola medición se genera desde la ficha de esa medición.' }),
-      filas.length
-        ? tabla(['TAG', 'Equipo', 'Última medición', 'Estado', ''], filas.map(x => [
-            el('b', { text: x.s.tag }), x.s.nombre,
-            x.ultima ? fFecha(x.ultima) : '—',
-            x.ultima ? pill(x.estado) : pill('sin_dato', 'Sin medir'),
-            el('button', { class: 'btn chico', text: 'Generar informe', onclick: async () => {
-              try { const d = await cargarFicha(x.s.id); informeEquipo(d.sis, d.sesiones, d.inst, d.eventos); }
-              catch (e) { toast('No se pudo generar: ' + e.message, true); }
-            } })
-          ]), { etiquetas: true })
-        : el('p', { class: 'vacio', text: 'Todavía no hay equipos cargados.' })
+      el('button', { class: 'btn', text: 'Generar informe de estado general', disabled: !filas.length || null, onclick: () => informeFlota(filas) })
     ]));
+  if (filas.length) pintarLev();
 }
 
 async function vistaAccesos(c) {

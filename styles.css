@@ -1875,9 +1875,9 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
   background:rgba(0,0,0,.55);color:#fff;border:0;font-size:13px;padding:0}
 
 /* ---------- informe impreso ---------- */
-.bat-informe .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:6px 0 8px}
-.bat-informe .kpi{border:1px solid #bbb;padding:6px 8px;border-radius:4px;background:#fff}
-.bat-informe .kpi .v{font-size:15px;font-weight:700}
+.bat-informe .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:5px;margin:5px 0 6px}
+.bat-informe .kpi{border:1px solid #bbb;padding:4px 7px;border-radius:4px;background:#fff}
+.bat-informe .kpi .v{font-size:14px;font-weight:700}
 .bat-informe .kpi .k{font-size:9px;color:#444}
 .bat-inf-datos th{width:14%;background:#f2f2f2!important;font-weight:600;text-transform:none!important;letter-spacing:0!important;font-size:9.5px!important}
 .bat-informe table.planilla th{text-transform:none;letter-spacing:0}
@@ -1887,16 +1887,49 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 .bat-inf-dibujo{border:1px solid #bbb;border-radius:4px;padding:6px;margin:6px 0;break-inside:avoid}
 .bat-inf-dibujo .bat-dibujo{max-width:100%;min-width:0}
 .bat-inf-dibujo .bat-pos,.bat-inf-dibujo .bat-val{fill:#000}
+/* Lo primero de cada informe: el veredicto. Quien lo recibe tiene que saber
+   en cinco segundos si hay algo que hacer, sin leer una tabla. */
+.bat-veredicto{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;
+  margin:8px 0 9px;padding:7px 11px;border:1.2px solid #444;border-left-width:6px;border-radius:4px;background:#fafafa}
+.bat-veredicto b{font-size:15px;letter-spacing:-.01em}
+.bat-veredicto span{font-size:10.5px;color:#333}
+.bat-veredicto.ok{border-color:#2e7150;background:#f2f8f4}
+.bat-veredicto.warn{border-color:#c48a1c;background:#fdf8ed}
+.bat-veredicto.bad{border-color:#a53728;background:#fdf3f1}
+.bat-veredicto.neutro{border-color:#9aa8a6;background:#f7f8f8}
+
+/* Cada bloque de un informe combinado empieza en hoja nueva. */
+.salto{break-before:page}
+
 .bat-inf-concl{font-size:11px!important;line-height:1.45;border-left:3px solid #000;padding:4px 0 4px 8px!important}
 .bat-inf-fotos{break-inside:avoid}
+.salto.bat-inf-fotos{break-inside:auto}
 .bat-inf-rejilla{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
 .bat-inf-rejilla img{width:100%;height:62mm;object-fit:cover;border:1px solid #bbb}
+/* El registro fotográfico va en su propia hoja. El alto deja sitio para el
+   encabezado y el pie de la hoja: con fotos más altas el pie se iba solo a
+   una tercera página. Con 4 fotos son dos filas y entra justo. */
+.bat-inf-rejilla.grande{gap:8px;break-inside:auto}
+.bat-inf-rejilla.grande img{height:92mm;object-fit:contain;background:#f4f4f4}
+
+/* Armador de informes: qué levantamientos entran en el PDF. */
+.bat-lev{margin:6px 0 12px}
+.bat-lev-item{display:flex;align-items:center;gap:12px;padding:9px 12px;margin:0;cursor:pointer;
+  border:1px solid var(--line);border-radius:var(--radio);background:var(--surface);margin-bottom:6px}
+.bat-lev-item:hover{border-color:var(--acento);background:var(--acento-suave)}
+.bat-lev-item > span{display:flex;flex-direction:column;flex:1;min-width:0}
+.bat-lev-item b{font-size:14px}
+.bat-lev-item small{font-size:12px;color:var(--ink-3)}
 .bat-firmas{width:100%;margin-top:28px;border-collapse:collapse}
 .bat-firmas td{width:50%;text-align:center;padding:26px 14px 0;font-size:10px;vertical-align:bottom}
 .bat-firmas td:first-child{border-top:none}
 .bat-firmas td::before{content:"";display:block;border-top:1px solid #000;margin:0 18% 4px}
 .bat-informe .figura{margin:8px 0;padding:6px;border:1px solid #bbb;box-shadow:none;break-inside:avoid}
 .bat-informe .ayuda{font-size:9px;color:#333}
+.bat-leyenda-nota{font-size:10px;color:var(--ink-3);margin-top:6px}
+.bat-informe .bat-leyenda-nota{font-size:8.5px;color:#444}
+.bat-informe .bat-firmas{margin-top:16px}
+.bat-informe .bat-firmas td{padding-top:18px}
 @media print{
   .bat-informe .grafico .grid{stroke:#ccc}
 }

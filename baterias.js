@@ -336,7 +336,14 @@ const nombreInforme = (...partes) => partes.filter(Boolean).join(' ')
   .replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
 
 const hoyISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const pctTxt = x => x === null || x === undefined ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))} %`;
+/* Bajo el 100 % va con un decimal: redondeando, un +19,8 % se veía como
+   "+20 %" al lado de un "Bien", justo en el umbral de vigilancia, y parecía
+   una contradicción. Arriba del 100 % el decimal no aporta. */
+const pctTxt = x => {
+  if (x === null || x === undefined) return '—';
+  const a = Math.abs(x * 100);
+  return `${x >= 0 ? '+' : '−'}${a < 100 ? nD(a, 1) : Math.round(a)} %`;
+};
 // En el informe impreso el estado va en texto de color, no en pastilla: una
 // pastilla con fondo se pierde si la impresora no imprime fondos.
 const estadoInf = estado => el('b', { class: 'est-' + (ESTADO_CLASE[estado] || 'neutro'), text: ESTADO_TXT[estado] || estado });
@@ -1798,9 +1805,10 @@ async function vistaSesion(c) {
     return { url: data?.signedUrl, id: f.id, storage_path: f.storage_path };
   }));
 
-  const filaAnt = new Map((anAnt?.filas || []).map(f => [f.posicion_id, f]));
+  // la comparación con la medición anterior sigue a la batería, no al lugar
+  const filaAnt = new Map((anAnt?.filas || []).filter(f => f.unidad_id).map(f => [f.unidad_id, f]));
   const filas = an.filas.map(f => {
-    const pa = filaAnt.get(f.posicion_id);
+    const pa = f.unidad_id ? filaAnt.get(f.unidad_id) : null;
     const u = unidades.get(f.unidad_id);
     const delta = pa && Number.isFinite(pa.r_mohm) && Number.isFinite(f.r_mohm) && pa.estado !== 'revisar' ? f.r_mohm / pa.r_mohm - 1 : null;
     return [
@@ -1808,7 +1816,9 @@ async function vistaSesion(c) {
       el('span', { class: f.estado === 'revisar' ? 'bat-malo' : '', text: nD(f.r_mohm, 2) }),
       f.estado === 'revisar' ? `${Math.round(f.r_mohm / r.rMed)}×` : pctTxt(f.dev_banco),
       f.estado === 'revisar' ? '—' : f.incr_base === null ? (f.base_r === null && !f.descartada ? el('small', { class: 'ayuda', text: 'línea base' }) : '—') : pctTxt(f.incr_base),
-      delta === null || f.estado === 'revisar' ? '—' : pctTxt(delta),
+      f.estado === 'revisar' ? '—'
+        : delta !== null ? pctTxt(delta)
+        : anterior ? el('small', { class: 'ayuda', text: 'no estaba' }) : '—',
       nD(f.vdc, 2), n1(f.temp_c),
       el('span', {}, [pill(f.estado), f.motivos.length ? el('small', { class: 'bat-sub', text: f.motivos.join(' · ') }) : null])
     ];
@@ -2087,7 +2097,9 @@ function generacionesBanco(b, inst) {
 function partesSesion(ctx, imgs, conclusionTxt) {
   const { ses, b, sis, an, anterior, anAnt, unidades } = ctx;
   const r = an.resumen;
-  const filaAnt = new Map((anAnt?.filas || []).map(f => [f.posicion_id, f]));
+  // Δ base y Δ anterior siguen a la BATERÍA, no al lugar: tras un reemplazo,
+  // comparar por posición enfrenta la batería nueva con la que salió.
+  const filaAnt = new Map((anAnt?.filas || []).filter(f => f.unidad_id).map(f => [f.unidad_id, f]));
   const c = r.cuenta;
   const aAtender = c.falla + c.revisar;
   const titulo = aAtender ? `${aAtender} ${aAtender === 1 ? 'batería' : 'baterías'} para reemplazar o re-medir`
@@ -2114,7 +2126,7 @@ function partesSesion(ctx, imgs, conclusionTxt) {
       ses.v_banco !== null ? `V del banco ${n1(ses.v_banco)} V` : null,
       ses.i_carga !== null ? `I de carga ${n1(ses.i_carga)} A` : null,
       ses.i_flotacion !== null ? `I de flotación ${n1(ses.i_flotacion)} A` : null].filter(Boolean).join(' · ') }),
-    el('p', { text: `Criterio: cada batería se compara con la mediana del banco y con su propia primera medición${Number(b.r_ref_mohm) > 0 ? ` (o la referencia del fabricante, ${n1(b.r_ref_mohm)} mΩ)` : ''}. Vigilar desde +${b.umbral_aviso_pct} % de resistencia; reemplazar desde +${b.umbral_falla_pct} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo. Medición anterior: ${anterior ? fFechaHora(anterior.fecha) : 'no hay, esta queda como línea base'}.` }),
+    el('p', { text: `Criterio: cada batería se compara con la mediana del banco y con su propia primera medición${Number(b.r_ref_mohm) > 0 ? ` (o la referencia del fabricante, ${n1(b.r_ref_mohm)} mΩ)` : ''}. Vigilar desde +${b.umbral_aviso_pct} % de resistencia; reemplazar desde +${b.umbral_falla_pct} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo. Medición anterior: ${anterior ? fFechaHora(anterior.fecha) : 'no hay, esta queda como línea base'}. Las columnas Δ base y Δ anterior siguen a cada batería, no a la posición: una batería instalada después de la medición anterior no tiene con qué compararse y aparece como "no estaba".` }),
     ...(ses.archivos || []).map(a => el('p', { text: `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
       + (a.descripcion ? ` (${a.descripcion})` : '') + ` · SHA-256 ${a.sha256}` })),
     el('p', { text: ses.origen === 'csv'
@@ -2141,13 +2153,14 @@ function partesSesion(ctx, imgs, conclusionTxt) {
     el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
     el('h2', { text: 'Lecturas por posición' }),
     tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'mΩ', 'Δ banco', 'Δ base', 'Δ anterior', 'V', 'Estado', 'Observación'], an.filas.map(f => {
-      const pa = filaAnt.get(f.posicion_id);
+      const pa = f.unidad_id ? filaAnt.get(f.unidad_id) : null;
       const d = pa && Number.isFinite(pa.r_mohm) && Number.isFinite(f.r_mohm) && pa.estado !== 'revisar' ? f.r_mohm / pa.r_mohm - 1 : null;
       const rv = f.estado === 'revisar';
       const u = unidades.get(f.unidad_id);
       return [String(f.orden ?? '?'), f.tag, u?.tag || '—', u?.n_serie || '—', nD(f.r_mohm, 2),
         rv ? `${Math.round(f.r_mohm / r.rMed)}×` : pctTxt(f.dev_banco),
-        rv || f.incr_base === null ? '—' : pctTxt(f.incr_base), rv || d === null ? '—' : pctTxt(d), nD(f.vdc, 2),
+        rv || f.incr_base === null ? '—' : pctTxt(f.incr_base),
+        rv ? '—' : d !== null ? pctTxt(d) : (anterior ? 'no estaba' : '—'), nD(f.vdc, 2),
         estadoInf(f.estado), f.motivos.join('; ') || ''];
     }), [4, 5, 6, 7, 8], [['', 4], ['Resistencia interna (mΩ)', 4], ['Voltaje', 1], ['Resultado', 2]]),
     ses.observaciones ? el('div', { class: 'bat-inf-obs' }, [el('h2', { text: 'Observaciones del trabajo' }), el('p', { text: ses.observaciones })]) : null,

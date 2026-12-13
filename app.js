@@ -8506,16 +8506,22 @@ async function fichaGenerador(g) {
 /* ---------- PDF y respaldo de Casa de Fuerza ----------
    Mismo mecanismo que el informe de consumos: una hoja en blanco y negro que el
    navegador guarda como PDF. El cierre va en A4 horizontal (son muchas columnas). */
-function imprimirHoja(hoja, horizontal = false) {
+/* El navegador propone el nombre del PDF a partir del título de la pestaña.
+   Pasando `nombre` el archivo sale ya bautizado y los informes se pueden
+   guardar todos en una carpeta sin tener que renombrarlos uno por uno. */
+function imprimirHoja(hoja, horizontal = false, nombre = null) {
   const cont = document.getElementById('impresion');
   const pagina = horizontal ? el('style', { id: 'pagina-h', text: '@page{size:letter landscape;margin:9mm 10mm}' }) : null;
   if (pagina) document.head.append(pagina);
+  const tituloPrevio = document.title;
+  if (nombre) document.title = nombre;
   cont.replaceChildren(hoja);
   document.body.classList.add('imprimiendo');
   const limpiar = () => {
     document.body.classList.remove('imprimiendo');
     cont.replaceChildren();
     if (pagina) pagina.remove();
+    if (nombre) document.title = tituloPrevio;
     window.removeEventListener('afterprint', limpiar);
   };
   window.addEventListener('afterprint', limpiar);

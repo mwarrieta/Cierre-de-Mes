@@ -184,21 +184,35 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
     }
 
     if (Number.isFinite(r)) {
+      // Las comparaciones relativas (contra el banco y contra la propia base) solo valen
+      // cuando la resistencia ya es alta en términos absolutos. Una batería nueva de 9,8 mΩ
+      // en un banco de 8 mΩ está "+21 %", pero 1,7 mΩ es ruido de contacto, no desgaste.
+      // Bajo la referencia no se alarma; hasta 3 veces la referencia solo se vigila;
+      // sobre eso rige el criterio completo (y el techo absoluto de más arriba).
+      const rRef = Number(banco.r_ref_mohm) > 0 ? Number(banco.r_ref_mohm) : (Number.isFinite(f.base_r) && f.base_r > 0 ? f.base_r : 20 * k);
+      const techoRel = r < rRef ? 'ok' : r <= 3 * rRef ? 'aviso' : 'falla';
+      const rel = (est, txt) => {
+        const e = GRAVEDAD[est] > GRAVEDAD[techoRel] ? techoRel : est;
+        o.estado = peor(o.estado, e);
+        o.motivos.push(e === est ? txt
+          : e === 'ok' ? `${txt}, pero ${dec(r)} mΩ está bajo la referencia (${dec(rRef, 0)} mΩ): no se toma como criterio`
+          : `${txt}, pero ${dec(r)} mΩ aún es bajo (reemplazo desde ${dec(3 * rRef, 0)} mΩ): solo se vigila`);
+      };
       if (usaBanco && rMed > 0) {
         o.dev_banco = r / rMed - 1;
         if (rsTodas.length >= 3 && r > 3 * rMed) {
           o.estado = peor(o.estado, 'revisar');
           o.motivos.push(`${(r / rMed).toFixed(0)} veces la mediana del banco: lo más probable es un mal contacto de la punta; si se repite, celda abierta`);
-        } else if (o.dev_banco >= uf) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`+${pct(o.dev_banco)} sobre la mediana del banco`); }
-        else if (o.dev_banco >= ua) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`+${pct(o.dev_banco)} sobre la mediana del banco`); }
+        } else if (o.dev_banco >= uf) rel('falla', `+${pct(o.dev_banco)} sobre la mediana del banco`);
+        else if (o.dev_banco >= ua) rel('aviso', `+${pct(o.dev_banco)} sobre la mediana del banco`);
       }
       const base = Number.isFinite(f.base_r) && f.base_r > 0 ? f.base_r : (Number.isFinite(Number(banco.r_ref_mohm)) && Number(banco.r_ref_mohm) > 0 ? Number(banco.r_ref_mohm) : null);
       if (base && o.estado !== 'revisar') {
         o.incr_base = r / base - 1;
         o.base_usada = base; o.base_origen = Number.isFinite(f.base_r) ? 'propia' : 'fabricante';
         const de = o.base_origen === 'propia' ? 'su primera medición' : 'la referencia del fabricante';
-        if (o.incr_base >= uf) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`+${pct(o.incr_base)} sobre ${de}`); }
-        else if (o.incr_base >= ua) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`+${pct(o.incr_base)} sobre ${de}`); }
+        if (o.incr_base >= uf) rel('falla', `+${pct(o.incr_base)} sobre ${de}`);
+        else if (o.incr_base >= ua) rel('aviso', `+${pct(o.incr_base)} sobre ${de}`);
       }
     }
 

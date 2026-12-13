@@ -22,7 +22,7 @@ const FOTOS_MAX = 4;
    =================================================================== */
 
 // Una línea del CSV del BT521: campos entre comillas, separados por coma.
-function partirLinea(linea) {
+function campos(linea) {
   const out = []; let cur = ''; let q = false;
   for (let i = 0; i < linea.length; i++) {
     const ch = linea[i];
@@ -36,6 +36,17 @@ function partirLinea(linea) {
   }
   out.push(cur);
   return out.map(s => s.trim());
+}
+
+/* Algunas versiones del Fluke Battery Management exportan cada linea entera
+   entre comillas y con las de adentro duplicadas. Es el mismo archivo, solo
+   envuelto una vez mas. Si al partir queda UN solo campo y ese campo todavia
+   tiene comas, venia envuelto: se desenvuelve y se parte otra vez. Una linea
+   normal nunca cae en ese caso. */
+function partirLinea(linea) {
+  const c = campos(linea);
+  if (c.length === 1 && c[0].includes(',')) return campos(c[0]);
+  return c;
 }
 
 const aNum = t => {
@@ -266,7 +277,7 @@ const banco = {
 
 // Para Node (pruebas): se exporta la lógica pura y se termina aquí.
 if (typeof window === 'undefined') {
-  module.exports = { partirLinea, leerCSVFluke, analizarSesion, tendencia, mediana, banco, horaTesterAISO };
+  module.exports = { partirLinea, campos, leerCSVFluke, analizarSesion, tendencia, mediana, banco, horaTesterAISO };
   return;
 }
 
@@ -1610,10 +1621,10 @@ function selectorFotos(max = FOTOS_MAX) {
    tabla append-only que el CSV, así que una vez subido no se puede cambiar. */
 const EVID_MAX_MB = 8;
 function selectorEvidencia() {
-  let file = null;
+  let file = null, esCSV = false;
   const desc = el('input', { placeholder: 'Ej.: informe de estado SAAM-EB1, correo del 12-01-2025…' });
   const nombre = el('p', { class: 'ayuda' });
-  const inp = el('input', { type: 'file', accept: '.pdf,application/pdf,image/*', hidden: true });
+  const inp = el('input', { type: 'file', accept: '.pdf,application/pdf,image/*,.csv,text/csv', hidden: true });
   const quitar = el('button', { class: 'btn chico', type: 'button', text: 'Quitar', hidden: true,
     onclick: () => { file = null; inp.value = ''; pintar(); } });
   const pintar = () => {
@@ -1621,12 +1632,24 @@ function selectorEvidencia() {
     nombre.className = file ? 'banda ok' : 'ayuda';
     nombre.textContent = file
       ? `${file.name} · ${(file.size / 1048576).toLocaleString('es-CL', { maximumFractionDigits: 2 })} MB`
-      : 'Sin archivo. Es opcional, pero deja la medición respaldada por si alguien la cuestiona después.';
+        + (esCSV ? ' · CSV del tester: se guarda como el archivo original de la medición' : '')
+      : 'Sin archivo. Es opcional, pero deja la medición respaldada por si alguien la cuestiona después. Vale el PDF de un informe, un correo escaneado, una foto de la planilla o el CSV del tester.';
   };
   inp.addEventListener('change', async () => {
     const f = inp.files[0];
     if (!f) return;
     if (f.size > EVID_MAX_MB * 1048576) { inp.value = ''; return toast(`El archivo pesa más de ${EVID_MAX_MB} MB. Comprímelo antes de subirlo.`, true); }
+    // Un CSV del tester no es "evidencia": es el archivo original de la
+    // medición. Se guarda como tal para que quede con su huella y se pueda
+    // volver a leer. Se valida antes de aceptarlo.
+    esCSV = false;
+    if (/\.csv$/i.test(f.name)) {
+      try {
+        leerCSVFluke(await f.text());
+        esCSV = true;
+      } catch (e) { inp.value = ''; return toast('Ese CSV no se pudo leer como exportación del Fluke: ' + e.message, true); }
+      file = f; pintar(); return;
+    }
     // las fotos se recomprimen; el PDF se sube tal cual para no romper la huella
     if (/^image\//.test(f.type)) {
       try { const b = await DB.comprimirFoto(f); file = new File([b], nombreSeguro(f.name).replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }); }
@@ -1643,7 +1666,7 @@ function selectorEvidencia() {
       ]), nombre, inp,
       campo('¿Qué es?', desc)
     ]),
-    leer: () => file ? { file, descripcion: desc.value.trim() || null } : null
+    leer: () => file ? { file, descripcion: desc.value.trim() || null, tipo: esCSV ? 'csv' : 'evidencia' } : null
   };
 }
 
@@ -1652,11 +1675,13 @@ async function subirEvidencia(sistemaId, sesionId, ev) {
   try {
     const buf = await ev.file.arrayBuffer();
     const sha = await sha256Hex(buf);
-    const ruta = `${sistemaId}/${sesionId}/evidencia/${sha.slice(0, 12)}_${nombreSeguro(ev.file.name)}`;
-    const up = await sb.storage.from(BUCKET).upload(ruta, ev.file, { contentType: ev.file.type || 'application/octet-stream', upsert: false });
+    const carpeta = ev.tipo === 'csv' ? 'csv' : 'evidencia';
+    const ruta = `${sistemaId}/${sesionId}/${carpeta}/${sha.slice(0, 12)}_${nombreSeguro(ev.file.name)}`;
+    const up = await sb.storage.from(BUCKET).upload(ruta, ev.file,
+      { contentType: ev.tipo === 'csv' ? 'text/csv' : (ev.file.type || 'application/octet-stream'), upsert: false });
     if (up.error) throw up.error;
     const r = await q('archivos').insert({ sesion_id: sesionId, nombre: ev.file.name, storage_path: ruta,
-      sha256: sha, bytes: ev.file.size, tipo: 'evidencia', descripcion: ev.descripcion });
+      sha256: sha, bytes: ev.file.size, tipo: ev.tipo || 'evidencia', descripcion: ev.descripcion });
     if (r.error) throw r.error;
   } catch (e) {
     toast('La medición se guardó, pero el respaldo no se pudo subir: ' + e.message, true);
@@ -1900,7 +1925,7 @@ function adjuntarRespaldo({ ses, sis }) {
     cerrarModal(); toast('Respaldo adjuntado'); render();
   } });
   modal(`Respaldo · medición del ${fFecha(ses.fecha)}`, [
-    el('p', { class: 'ayuda', text: 'El informe en PDF, el correo donde llegó la medición o la foto de la planilla de papel. Queda guardado con su huella SHA-256 y aparece en el informe de la medición.' }),
+    el('p', { class: 'ayuda', text: 'El informe en PDF, el correo donde llegó la medición, la foto de la planilla de papel o el CSV del tester si lo conseguiste después. Queda guardado con su huella SHA-256 y aparece en el informe de la medición.' }),
     el('p', { class: 'banda acento', text: 'Una vez subido no se puede borrar ni reemplazar, para que sirva como respaldo. Revisa que sea el archivo correcto.' }),
     evid.nodo, btn
   ], { completo: true });
@@ -2076,7 +2101,11 @@ function partesSesion(ctx, imgs, conclusionTxt) {
     el('p', { text: [`${sis.tag} · ${sis.nombre}`, TIPOS[sis.tipo],
       // el nombre del equipo suele traer ya la ubicación: no se repite
       sis.ubicacion && !String(sis.nombre || '').toLowerCase().includes(String(sis.ubicacion).toLowerCase()) ? sis.ubicacion : null,
-      sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null, sis.cargas ? `respalda: ${sis.cargas}` : null,
+      [sis.marca, sis.modelo].filter(Boolean).join(' ') || null,
+      sis.n_serie ? `N° de serie ${sis.n_serie}` : null,
+      sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null,
+      sis.v_dc_nominal ? `${n1(sis.v_dc_nominal)} V DC` : null,
+      sis.cargas ? `respalda: ${sis.cargas}` : null,
       `criticidad ${(CRITICIDAD[sis.criticidad] || '').toLowerCase()}`].filter(Boolean).join(' · ') }),
     el('p', { text: [`${b.nombre}: ${descripcionBanco(b)} → ${nominalBanco(b)}`, QUIMICAS[b.quimica],
       [b.marca, b.modelo].filter(Boolean).join(' ') || null].filter(Boolean).join(' · ') }),
@@ -2169,7 +2198,11 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
     cabecera('Informe de equipo · baterías de respaldo', `${sis.tag} · ${sis.nombre}`),
     franjaVeredicto(prox.vencida && peor_ === 'ok' ? 'aviso' : peor_, titulo, detalle),
     datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]],
-      ['Ubicación', sis.ubicacion], ['Respalda', sis.cargas], ['Criticidad', CRITICIDAD[sis.criticidad]]])
+      ['Ubicación', sis.ubicacion], ['Marca / modelo', [sis.marca, sis.modelo].filter(Boolean).join(' ')],
+      ['N° de serie', sis.n_serie], ['Potencia', sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null],
+      ['DC nominal', sis.v_dc_nominal ? `${n1(sis.v_dc_nominal)} V` : null],
+      ['Criticidad', CRITICIDAD[sis.criticidad]], ['Medir cada', `${sis.frecuencia_dias} días`],
+      ['Respalda', sis.cargas]])
   ];
   const p2 = [];
 

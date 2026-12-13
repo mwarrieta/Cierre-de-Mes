@@ -157,13 +157,31 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
   const rs = rsTodas.length >= 3 ? rsTodas.filter(r => r <= 3 * med0) : rsTodas;
   const vs = validas.map(f => f.vdc).filter(Number.isFinite);
   const rMed = mediana(rs), vProm = promedio(vs);
-  const usaBanco = rs.length >= 3;
+  const usaBanco = rs.length >= 2;
 
   const salida = filas.map(f => {
     const o = { ...f, motivos: [], estado: 'ok', dev_banco: null, incr_base: null, dv: null };
     if (f.descartada) { o.estado = 'sin_dato'; o.motivos.push('Lectura descartada'); return o; }
     const r = f.r_mohm, v = f.vdc;
     if (!Number.isFinite(r) && !Number.isFinite(v)) { o.estado = 'sin_dato'; return o; }
+
+    // --- fin de descarga: 1,75 V por celda es el piso de un plomo-ácido.
+    // Por debajo de eso la batería no está en servicio, mida lo que mida el
+    // resto del banco. No se aplica si se está midiendo en plena descarga.
+    if (Number.isFinite(v) && condicion !== 'descarga' && v < 10.5 * k) {
+      o.estado = peor(o.estado, 'falla');
+      o.motivos.push(`${dec(v)} V: bajo la tensión de fin de descarga (${dec(10.5 * k, 1)} V). La batería no está en servicio`);
+    }
+    // --- techo de resistencia. Si el banco declara su referencia de fábrica,
+    // el techo son 5 veces ese valor; si no, 100 mΩ por cada 12 V de bloque,
+    // que es holgado hasta para una batería chica al final de su vida.
+    if (Number.isFinite(r)) {
+      const tope = Number(banco.r_ref_mohm) > 0 ? Number(banco.r_ref_mohm) * 5 : 100 * k;
+      if (r > tope) {
+        o.estado = peor(o.estado, 'falla');
+        o.motivos.push(`${dec(r)} mΩ: sobre el máximo admisible (${dec(tope, 0)} mΩ). Celda abierta o seca, no es un problema de contacto`);
+      }
+    }
 
     if (Number.isFinite(r)) {
       if (usaBanco && rMed > 0) {
@@ -191,7 +209,7 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
       // la carga a su ritmo y la dispersión es normal: juzgarla ahí marca como
       // falla a baterías sanas, sobre todo en un banco recién instalado.
       const vJuzga = condicion === 'flotacion' || condicion === 'reposo';
-      if (vs.length >= 3 && vProm) {
+      if (vs.length >= 2 && vProm) {
         o.dv = v - vProm;
         const a = Math.abs(o.dv);
         if (!vJuzga) {
@@ -663,10 +681,11 @@ async function vistaEstado(c) {
     const f = (filtro.value || '').toLowerCase();
     const vis = filas.filter(x => !f || `${x.s.tag} ${x.s.nombre} ${x.s.ubicacion || ''}`.toLowerCase().includes(f))
       .sort((a, b) => GRAVEDAD[b.estado] - GRAVEDAD[a.estado] || (b.prox.vencida - a.prox.vencida) || a.s.tag.localeCompare(b.s.tag));
-    poner(lista, tabla(['TAG', 'Equipo', 'Tipo', 'Banco', 'Última medición', 'Estado', 'Próxima', ''],
+    poner(lista, tabla(['TAG', 'Equipo', 'Ubicación', 'Tipo', 'Banco', 'Última medición', 'Estado', 'Próxima', ''],
       vis.map(x => [
         el('b', { text: x.s.tag }),
-        el('span', {}, [document.createTextNode(x.s.nombre), x.s.ubicacion ? el('small', { class: 'bat-sub', text: x.s.ubicacion }) : null]),
+        x.s.nombre,
+        x.s.ubicacion || '—',
         TIPOS[x.s.tipo] || x.s.tipo,
         x.s.bancos.map(b => descripcionBanco(b)).join(' / ') || el('span', { class: 'pill warn', text: 'sin banco' }),
         x.ultimaSes
@@ -699,19 +718,19 @@ async function vistaEstado(c) {
 }
 
 function resumenSistema(s, sesiones) {
-  let estado = 'ok', ultima = null, detalle = '';
+  let estado = 'ok', ultima = null, ultimaSes = null, detalle = '';
   for (const b of s.bancos) {
     const ses = sesiones.filter(x => x.banco_id === b.id && !x.anulada && x.tipo === 'resistencia');
     const u = ses[ses.length - 1];
     if (!u) continue;
-    if (!ultima || u.fecha > ultima) ultima = u.fecha;
+    if (!ultima || u.fecha > ultima) { ultima = u.fecha; ultimaSes = u; }
     const an = analizarConHistoria(u, b, sesiones);
     estado = peor(estado, an.resumen.estado);
     const cu = an.resumen.cuenta;
     const partes = [cu.falla && `${cu.falla} para reemplazar`, cu.revisar && `${cu.revisar} para re-medir`, cu.aviso && `${cu.aviso} para vigilar`].filter(Boolean);
     if (partes.length) detalle = partes.join(' · ');
   }
-  return { s, estado: ultima ? estado : 'sin_dato', ultima, detalle, prox: proximaMedicion(s, ultima) };
+  return { s, estado: ultima ? estado : 'sin_dato', ultima, ultimaSes, detalle, prox: proximaMedicion(s, ultima) };
 }
 
 /* Quién más ve Baterías. Los admin de Cierre de Mes lo ven siempre;
@@ -2355,6 +2374,248 @@ function exportarLecturas(sis, sesiones) {
 
 
 /* ===================================================================
+   12b · RESPALDO COMPLETO
+   Un ZIP con todo: los datos en CSV para poder rehacer la base, y un árbol
+   de carpetas por equipo con el CSV del tester, los respaldos y las fotos
+   de cada medición, para poder buscar a mano sin la app.
+   =================================================================== */
+const csvCampo = v => {
+  if (v === null || v === undefined) return '';
+  const t = String(v);
+  return /[";\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+};
+// Excel en español abre bien el punto y coma; el BOM evita que se coma los acentos.
+const aCSV = (cab, filas) => '\ufeff' + [cab, ...filas].map(f => f.map(csvCampo).join(';')).join('\r\n');
+
+const carpetaFecha = iso => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+  .format(new Date(iso)).replace(' ', ' ').replace(':', '');
+
+async function respaldoBaterias(paso, op = {}) {
+  const { sistemaId = null, datos = true, archivos: conArch = true, fotos: conFotos = true } = op;
+  const L = window.RESPALDO.limpio;
+  await A.cargarScript('jszip.js', () => typeof JSZip !== 'undefined');
+  const zip = new JSZip();
+  const hoy = selloDia(new Date().toISOString());
+
+  paso('Leyendo los equipos…');
+  let sistemas = await traerSistemas();
+  if (sistemaId) sistemas = sistemas.filter(x => x.id === sistemaId);
+  if (!sistemas.length) throw new Error('No hay equipos que respaldar');
+  const bancoIds = sistemas.flatMap(x => x.bancos.map(b => b.id));
+  const posIds = sistemas.flatMap(x => x.bancos.flatMap(b => b.posiciones.map(pp => pp.id)));
+  paso('Leyendo las mediciones…');
+  const sesiones = await traerSesiones(bancoIds);
+  const inst = await traerInstalaciones(posIds);
+  const unidades = await traerUnidades();
+  const { data: eventos } = await q('eventos').select('*').order('fecha');
+  const { data: archivos } = await q('archivos').select('*').order('id');
+
+  // índices para no recorrer listas dentro de los bucles
+  const sisDe = new Map(), bancoDe = new Map(), posDe = new Map();
+  for (const x of sistemas) for (const b of x.bancos) {
+    bancoDe.set(b.id, { sis: x, b });
+    for (const pp of b.posiciones) posDe.set(pp.id, { sis: x, b, p: pp });
+  }
+  for (const x of sistemas) sisDe.set(x.id, x);
+  const uniDe = new Map(unidades.map(u => [u.id, u]));
+  const sesDe = new Map(sesiones.map(x => [x.id, x]));
+
+  // ---------------- datos/ : lo que permite rehacer la base
+  paso('Armando las tablas…');
+  const D = 'datos/';
+  if (datos) {
+  zip.file(D + 'equipos.csv', aCSV(
+    ['tag', 'nombre', 'tipo', 'ubicacion', 'marca', 'modelo', 'n_serie', 'potencia_kva', 'v_dc_nominal', 'respalda', 'criticidad', 'medir_cada_dias', 'notas'],
+    sistemas.map(x => [x.tag, x.nombre, TIPOS[x.tipo] || x.tipo, x.ubicacion, x.marca, x.modelo, x.n_serie,
+      x.potencia_kva, x.v_dc_nominal, x.cargas, CRITICIDAD[x.criticidad], x.frecuencia_dias, x.notas])));
+
+  zip.file(D + 'bancos.csv', aCSV(
+    ['equipo', 'banco', 'en_serie', 'en_paralelo', 'v_por_bateria', 'ah_por_bateria', 'quimica', 'marca', 'modelo',
+     'r_ref_mohm', 'v_flotacion_ref', 'umbral_aviso_pct', 'umbral_falla_pct', 'notas'],
+    sistemas.flatMap(x => x.bancos.map(b => [x.tag, b.nombre, b.n_serie, b.n_paralelo, b.v_unidad, b.ah_unidad,
+      QUIMICAS[b.quimica] || b.quimica, b.marca, b.modelo, b.r_ref_mohm, b.v_flot_ref, b.umbral_aviso_pct, b.umbral_falla_pct, b.notas]))));
+
+  zip.file(D + 'posiciones.csv', aCSV(['equipo', 'banco', 'orden', 'tag', 'cadena', 'lugar'],
+    sistemas.flatMap(x => x.bancos.flatMap(b => b.posiciones.map(pp => [x.tag, b.nombre, pp.orden, pp.tag, pp.cadena, pp.lugar])))));
+
+  zip.file(D + 'baterias.csv', aCSV(
+    ['codigo', 'n_serie', 'marca', 'modelo', 'ah', 'v_nominal', 'quimica', 'fabricacion', 'ingreso', 'estado',
+     'donde_esta', 'instalada_desde', 'baja', 'motivo_baja', 'notas'],
+    unidades.map(u => [u.tag, u.n_serie, u.marca, u.modelo, u.ah, u.v_nominal, QUIMICAS[u.quimica] || u.quimica,
+      u.fecha_fabricacion, u.ingreso, EST_UNI[u.estado]?.[0] || u.estado,
+      u.estado === 'instalada' ? `${u.sistema_tag} · ${u.posicion_tag}` : u.ubicacion,
+      u.instalada_desde, u.baja, u.baja_motivo, u.notas])));
+
+  zip.file(D + 'instalaciones.csv', aCSV(['equipo', 'banco', 'posicion', 'bateria', 'n_serie', 'desde', 'hasta', 'duro', 'motivo_retiro'],
+    inst.map(i => {
+      const c = posDe.get(i.posicion_id) || {};
+      return [c.sis?.tag, c.b?.nombre, c.p?.tag, i.unidad?.tag, i.unidad?.n_serie, i.desde, i.hasta || '',
+        duracionTxt(i.desde, i.hasta || new Date().toISOString()), i.motivo_retiro];
+    })));
+
+  zip.file(D + 'mediciones.csv', aCSV(
+    ['id', 'equipo', 'banco', 'fecha', 'condicion', 'tecnico', 'instrumento', 'ingreso', 'lecturas', 'mediana_mohm',
+     'min_mohm', 'max_mohm', 'estado', 'anulada', 'observaciones', 'conclusiones'],
+    sesiones.map(x => {
+      const c = bancoDe.get(x.banco_id) || {};
+      const an = c.b && !x.anulada ? analizarConHistoria(x, c.b, sesiones) : null;
+      return [x.id, c.sis?.tag, c.b?.nombre, x.fecha, CONDICIONES[x.condicion]?.[0] || x.condicion,
+        x.tecnico, x.instrumento, x.origen === 'csv' ? 'CSV del tester' : 'a mano',
+        (x.lecturas || []).filter(l => !l.descartada).length,
+        an ? nD(an.resumen.rMed, 2) : '', an ? nD(an.resumen.rMin, 2) : '', an ? nD(an.resumen.rMax, 2) : '',
+        an ? ESTADO_TXT[an.resumen.estado] : '', x.anulada ? 'si' : 'no', x.observaciones, x.conclusiones];
+    })));
+
+  zip.file(D + 'lecturas.csv', aCSV(
+    ['medicion_id', 'equipo', 'banco', 'fecha', 'posicion', 'posicion_tag', 'bateria', 'n_serie',
+     'id_en_el_tester', 'r_mohm', 'vdc', 'temp_c', 'medido_en', 'descartada', 'motivo'],
+    sesiones.flatMap(x => (x.lecturas || []).map(l => {
+      const c = posDe.get(l.posicion_id) || {};
+      const u = uniDe.get(l.unidad_id);
+      return [x.id, c.sis?.tag, c.b?.nombre, x.fecha, c.p?.orden, c.p?.tag, u?.tag, u?.n_serie,
+        l.csv_id, l.r_mohm, l.vdc, l.temp_c, l.medido_en, l.descartada ? 'si' : 'no', l.motivo];
+    })).sort((a, b) => String(a[3]).localeCompare(String(b[3])) || (a[4] - b[4]))));
+
+  zip.file(D + 'eventos.csv', aCSV(['equipo', 'fecha', 'tipo', 'descripcion'],
+    (eventos || []).map(e => [sisDe.get(e.sistema_id)?.tag, e.fecha, EVENTOS[e.tipo] || e.tipo, e.descripcion])));
+
+  zip.file(D + 'archivos.csv', aCSV(['medicion_id', 'equipo', 'fecha_medicion', 'tipo', 'nombre', 'descripcion', 'bytes', 'sha256', 'ruta_en_el_zip'],
+    (archivos || []).map(a => {
+      const x = sesDe.get(a.sesion_id); const c = x ? bancoDe.get(x.banco_id) : null;
+      return [a.sesion_id, c?.sis?.tag, x?.fecha, a.tipo, a.nombre, a.descripcion, a.bytes, a.sha256, ''];
+    })));
+  }
+
+  // ---------------- equipos/ : el árbol para mirar a mano
+  const bajar = async ruta => {
+    const { data } = await sb.storage.from(BUCKET).createSignedUrl(ruta, 900);
+    if (!data?.signedUrl) throw new Error('sin enlace');
+    return (await fetch(data.signedUrl)).blob();
+  };
+  const archPorSes = new Map();
+  for (const a of archivos || []) {
+    if (!archPorSes.has(a.sesion_id)) archPorSes.set(a.sesion_id, []);
+    archPorSes.get(a.sesion_id).push(a);
+  }
+
+  let bajados = 0, fallidos = 0;
+  const totalArch = (conArch ? (archivos || []).length : 0)
+    + (conFotos ? sesiones.reduce((t, x) => t + (x.fotos || []).length, 0) : 0);
+  for (const x of sistemas) {
+    const cEq = `equipos/${L(x.tag + ' - ' + x.nombre)}/`;
+    zip.file(cEq + 'ficha.txt', [
+      `${x.tag} · ${x.nombre}`, ''.padEnd(40, '='), '',
+      `Tipo:            ${TIPOS[x.tipo] || x.tipo}`,
+      `Ubicación:       ${x.ubicacion || '—'}`,
+      `Marca / modelo:  ${[x.marca, x.modelo].filter(Boolean).join(' ') || '—'}`,
+      `N° de serie:     ${x.n_serie || '—'}`,
+      `Potencia:        ${x.potencia_kva ? n1(x.potencia_kva) + ' kVA' : '—'}`,
+      `DC nominal:      ${x.v_dc_nominal ? n1(x.v_dc_nominal) + ' V' : '—'}`,
+      `Respalda:        ${x.cargas || '—'}`,
+      `Criticidad:      ${CRITICIDAD[x.criticidad] || '—'}`,
+      `Medir cada:      ${x.frecuencia_dias} días`, '',
+      ...x.bancos.flatMap(b => [`${nombreBanco(x, b)}: ${descripcionBanco(b)} → ${nominalBanco(b)}`,
+        `  ${QUIMICAS[b.quimica] || b.quimica}${b.marca ? ' · ' + [b.marca, b.modelo].filter(Boolean).join(' ') : ''}`,
+        ...generacionesBanco(b, inst).map(g =>
+          `  · ${g.n} × ${g.bateria} (${g.tags}): ${fFecha(g.desde)} → ${g.hasta ? fFecha(g.hasta) : 'en servicio'}, ${duracionTxt(g.desde, g.hasta || new Date().toISOString())}`)]),
+      '', x.notas ? 'Notas: ' + x.notas : ''
+    ].join('\n'));
+
+    for (const ses of sesiones.filter(y => x.bancos.some(b => b.id === y.banco_id))) {
+      const c = bancoDe.get(ses.banco_id);
+      const cSes = `${cEq}mediciones/${carpetaFecha(ses.fecha)} - ${L(CONDICIONES[ses.condicion]?.[0] || ses.condicion)}${ses.anulada ? ' (ANULADA)' : ''}/`;
+      const an = c?.b && !ses.anulada ? analizarConHistoria(ses, c.b, sesiones) : null;
+
+      zip.file(cSes + 'medicion.txt', [
+        `${x.tag} · ${x.nombre} — ${nombreBanco(x, c.b)}`,
+        `Medición del ${fFechaHora(ses.fecha)}`, ''.padEnd(40, '='), '',
+        `Condición:    ${CONDICIONES[ses.condicion]?.[0] || ses.condicion}`,
+        `Realizó:      ${ses.tecnico || '—'}`,
+        `Instrumento:  ${ses.instrumento || '—'}`,
+        `Ingreso:      ${ses.origen === 'csv' ? 'CSV del tester' : 'a mano'}`,
+        an ? `Resultado:    ${ESTADO_TXT[an.resumen.estado]} · mediana ${nD(an.resumen.rMed, 2)} mΩ (${nD(an.resumen.rMin, 2)}–${nD(an.resumen.rMax, 2)})` : '',
+        ses.anulada ? `ANULADA: ${ses.anulada_motivo || ''}` : '', '',
+        ses.observaciones ? 'Observaciones:\n' + ses.observaciones + '\n' : '',
+        ses.conclusiones ? 'Conclusión:\n' + ses.conclusiones : ''
+      ].filter(x2 => x2 !== '').join('\n'));
+
+      zip.file(cSes + 'lecturas.csv', aCSV(
+        ['posicion', 'posicion_tag', 'bateria', 'n_serie', 'id_en_el_tester', 'r_mohm', 'vdc', 'temp_c', 'estado', 'descartada', 'motivo'],
+        (an ? an.filas : (ses.lecturas || [])).map(l => {
+          const cc = posDe.get(l.posicion_id) || {};
+          const u = uniDe.get(l.unidad_id);
+          return [cc.p?.orden, cc.p?.tag, u?.tag, u?.n_serie, l.csv_id, l.r_mohm, l.vdc, l.temp_c,
+            an ? ESTADO_TXT[l.estado] : '', l.descartada ? 'si' : 'no', l.motivo];
+        })));
+
+      if (conArch) for (const a of archPorSes.get(ses.id) || []) {
+        paso(`Descargando archivos… ${bajados + fallidos + 1} de ${totalArch}`);
+        const sub = a.tipo === 'csv' ? 'tester/' : 'respaldos/';
+        try { zip.file(cSes + sub + L(a.nombre), await bajar(a.storage_path)); bajados++; }
+        catch { fallidos++; }
+      }
+      const fotos = conFotos ? [...(ses.fotos || [])].sort((f1, f2) => (f1.orden ?? 0) - (f2.orden ?? 0)) : [];
+      for (const f of fotos) {
+        paso(`Descargando archivos… ${bajados + fallidos + 1} de ${totalArch}`);
+        try { zip.file(cSes + `fotos/${String(f.orden ?? 1).padStart(2, '0')}.jpg`, await bajar(f.storage_path)); bajados++; }
+        catch { fallidos++; }
+      }
+    }
+  }
+
+  zip.file('manifiesto.json', JSON.stringify({
+    generado_en: new Date().toISOString(), generado_por: S.usuario?.nombre || null,
+    version_app: window.CONFIG?.VERSION || null,
+    alcance: sistemaId ? sistemas[0].tag : 'todos los equipos',
+    incluye: [datos ? 'datos' : null, conArch ? 'archivos' : null, conFotos ? 'fotos' : null].filter(Boolean),
+    equipos: sistemas.length, bancos: bancoIds.length, baterias: unidades.length,
+    mediciones: sesiones.length, lecturas: sesiones.reduce((t, x) => t + (x.lecturas || []).length, 0),
+    archivos_descargados: bajados, archivos_fallidos: fallidos
+  }, null, 2));
+
+  zip.file('leeme.txt', [
+    `RESPALDO DEL MÓDULO BATERÍAS · ${fFecha(new Date().toISOString())}`,
+    ''.padEnd(60, '='), '',
+    'datos/      Todas las tablas en CSV, separadas por punto y coma. Es lo que',
+    '            permite rehacer la base si hiciera falta, y lo que se abre en',
+    '            Excel para cruzar datos.',
+    '              equipos.csv        las UPS, paneles y rectificadores',
+    '              bancos.csv         la estructura de cada banco (serie × paralelo)',
+    '              posiciones.csv     los lugares del rack, con su TAG',
+    '              baterias.csv       el inventario: cada batería y dónde está',
+    '              instalaciones.csv  qué batería estuvo en qué lugar y cuánto duró',
+    '              mediciones.csv     una fila por visita, con su resultado',
+    '              lecturas.csv       cada lectura de cada batería de cada visita',
+    '              eventos.csv        reemplazos, mantenciones, fallas',
+    '              archivos.csv       índice de los CSV del tester y los respaldos',
+    '',
+    'equipos/    Un árbol para buscar a mano, sin la app. Una carpeta por equipo,',
+    '            y dentro una por cada medición, con el nombre en AAAA-MM-DD HHMM',
+    '            para que queden en orden.',
+    '              ficha.txt          el equipo y los bancos que ha tenido',
+    '              mediciones/<fecha> - <condición>/',
+    '                  medicion.txt   quién midió, con qué, el resultado y la conclusión',
+    '                  lecturas.csv   las lecturas de esa visita',
+    '                  tester/        el CSV original del instrumento, sin modificar',
+    '                  respaldos/     informes, correos o escaneos adjuntos',
+    '                  fotos/         el registro fotográfico',
+    '',
+    'manifiesto.json   cuándo se generó, con qué versión y cuántos archivos trae.',
+    '',
+    'Las huellas SHA-256 de cada archivo están en datos/archivos.csv: sirven para',
+    'comprobar que el CSV del tester no se modificó desde que se cargó.',
+    '',
+    bajados || fallidos ? `Archivos descargados: ${bajados}${fallidos ? ` · no se pudieron bajar: ${fallidos}` : ''}` : ''
+  ].filter(Boolean).join('\n'));
+
+  paso('Comprimiendo…');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+  A.descargar(blob, nombreInforme('Baterias respaldo', sistemaId ? sistemas[0].tag : null, hoy) + '.zip');
+  return { bajados, fallidos, equipos: sistemas.length, mediciones: sesiones.length };
+}
+
+/* ===================================================================
    VISTAS DE MENÚ · Informes, Etiquetas QR, Accesos
    =================================================================== */
 async function vistaInformes(c) {
@@ -2368,7 +2629,10 @@ async function vistaInformes(c) {
   const filas = sistemas.filter(s => s.activo !== false).map(s => resumenSistema(s, sesiones));
 
   // ---------------- armador: equipo + qué levantamientos van adentro
-  const selEq = selectDe(Object.fromEntries(filas.map(x => [x.s.id, `${x.s.tag} · ${x.s.nombre}`])), filas[0]?.s.id);
+  // la ubicación va en el desplegable: con varios equipos parecidos es lo que
+  // distingue cuál es cuál sin tener que abrirlos
+  const selEq = selectDe(Object.fromEntries(filas.map(x =>
+    [x.s.id, `${x.s.tag} · ${x.s.nombre}${x.s.ubicacion ? ' — ' + x.s.ubicacion : ''}`])), filas[0]?.s.id);
   const conGeneral = el('input', { type: 'checkbox', checked: true });
   const listaLev = el('div', { class: 'bat-lev' });
   const resumenSel = el('p', { class: 'ayuda' });
@@ -2451,6 +2715,88 @@ async function vistaInformes(c) {
       el('button', { class: 'btn', text: 'Generar informe de estado general', disabled: !filas.length || null, onclick: () => informeFlota(filas) })
     ]));
   if (filas.length) pintarLev();
+}
+
+async function vistaRespaldo(c) {
+  const zona = el('div', {}, [el('p', { class: 'cargando', text: 'Cargando equipos…' })]);
+  c.append(el('p', { class: 'ayuda', style: 'margin-bottom:14px', text: 'Un ZIP con el módulo Baterías: los datos en CSV para poder rehacer la base, y un árbol de carpetas por equipo y por medición con el CSV original del tester, los respaldos adjuntos y las fotos. Adentro va un leeme.txt que explica qué hay en cada carpeta.' }), zona);
+  let sistemas;
+  try { sistemas = (await traerSistemas()).filter(x => x.activo !== false); }
+  catch (e) { poner(zona, el('p', { class: 'error', text: 'No se pudo cargar: ' + e.message })); return; }
+
+  const selEq = selectDe(Object.fromEntries(sistemas.map(x => [x.id, `${x.tag} · ${x.nombre}`])), '', 'Todos los equipos');
+  const cDatos = el('input', { type: 'checkbox', checked: true });
+  const cArch = el('input', { type: 'checkbox', checked: true });
+  const cFotos = el('input', { type: 'checkbox', checked: true });
+  const estado = el('p', { class: 'ayuda' });
+  const paso = t => { estado.textContent = t; };
+  const aviso = el('p', { class: 'ayuda' });
+
+  const pintarAviso = () => {
+    const partes = [cDatos.checked ? 'los datos en CSV' : null,
+      cArch.checked ? 'los CSV del tester y los respaldos' : null,
+      cFotos.checked ? 'las fotos' : null].filter(Boolean);
+    const eq = selEq.value ? sistemas.find(x => String(x.id) === selEq.value)?.tag : 'todos los equipos';
+    aviso.textContent = partes.length
+      ? `Va a bajar ${partes.join(', ')} de ${eq}.`
+      : 'Marca al menos una cosa para incluir.';
+    btn.disabled = !partes.length;
+  };
+
+  const btn = el('button', { class: 'btn primario grande', text: 'Descargar respaldo', onclick: async () => {
+    btn.disabled = true;
+    try {
+      const r = await respaldoBaterias(paso, {
+        sistemaId: selEq.value ? Number(selEq.value) : null,
+        datos: cDatos.checked, archivos: cArch.checked, fotos: cFotos.checked
+      });
+      paso('');
+      toast(`Respaldo listo: ${r.equipos} ${r.equipos === 1 ? 'equipo' : 'equipos'}, ${r.mediciones} mediciones y ${r.bajados} archivos`
+        + (r.fallidos ? ` · ${r.fallidos} no se pudieron bajar` : ''), !!r.fallidos);
+    } catch (e) { paso(''); toast('No se pudo armar el respaldo: ' + (e.message || e), true); }
+    finally { btn.disabled = false; pintarAviso(); }
+  } });
+
+  for (const x of [selEq, cDatos, cArch, cFotos]) x.addEventListener('change', pintarAviso);
+
+  poner(zona,
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Qué respaldar' }),
+      el('div', { class: 'bat-2col' }, [campo('Equipos', selEq, 'Todo el módulo, o un solo equipo para enviárselo a alguien')]),
+      el('div', { class: 'bat-respaldo-op' }, [
+        el('label', { class: 'fila' }, [cDatos, el('span', {}, [el('b', { text: 'Los datos en CSV' }),
+          el('small', { class: 'bat-sub', text: 'equipos, bancos, posiciones, inventario, instalaciones, mediciones, lecturas y eventos' })])]),
+        el('label', { class: 'fila' }, [cArch, el('span', {}, [el('b', { text: 'CSV del tester y respaldos' }),
+          el('small', { class: 'bat-sub', text: 'los archivos originales de cada medición, con su huella SHA-256' })])]),
+        el('label', { class: 'fila' }, [cFotos, el('span', {}, [el('b', { text: 'Fotos' }),
+          el('small', { class: 'bat-sub', text: 'el registro fotográfico de cada visita. Es lo que más pesa y lo que más demora' })])])
+      ]),
+      aviso, btn, estado
+    ]),
+    el('section', { class: 'seccion' }, [
+      el('h2', { text: 'Cómo queda ordenado' }),
+      el('pre', { class: 'bat-arbol', text: [
+        'Baterias_respaldo_2026-12-13.zip',
+        '├─ leeme.txt            qué hay en cada carpeta',
+        '├─ manifiesto.json      cuándo se generó y cuánto trae',
+        '├─ datos/               las tablas en CSV, para rehacer la base',
+        '│   ├─ equipos.csv          bancos.csv        posiciones.csv',
+        '│   ├─ baterias.csv         instalaciones.csv eventos.csv',
+        '│   └─ mediciones.csv       lecturas.csv      archivos.csv',
+        '└─ equipos/',
+        '    └─ UPS-002 - UPS EB1 - Sala de Control/',
+        '        ├─ ficha.txt    el equipo y los bancos que ha tenido',
+        '        └─ mediciones/',
+        '            └─ 2026-12-10 1700 - Cargando/',
+        '                ├─ medicion.txt   quién midió, con qué y la conclusión',
+        '                ├─ lecturas.csv   las lecturas de esa visita',
+        '                ├─ tester/        el CSV original, sin modificar',
+        '                ├─ respaldos/     informes o correos adjuntos',
+        '                └─ fotos/         01.jpg, 02.jpg…'
+      ].join('\n') }),
+      el('p', { class: 'ayuda', text: 'Las carpetas de medición van en AAAA-MM-DD HHMM para que queden en orden. Baja los archivos uno por uno, así que con muchas fotos conviene hacerlo desde el PC.' })
+    ]));
+  pintarAviso();
 }
 
 async function vistaAccesos(c) {
@@ -3141,11 +3487,13 @@ window.BAT = {
   acceso: () => acceso.ver,
   titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar CSV del tester', bat_ficha: 'Equipo', bat_sesion: 'Medición',
     bat_unidades: 'Inventario de baterías', bat_unidad: 'Batería',
-    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_accesos: 'Accesos a Baterías' },
-  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_accesos', 'bat_unidades', 'bat_unidad'],
+    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_respaldo: 'Respaldo de Baterías',
+    bat_accesos: 'Accesos a Baterías' },
+  anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_respaldo', 'bat_accesos', 'bat_unidades', 'bat_unidad'],
   vistas: { bat_estado: vistaEstado, bat_importar: vistaImportar, bat_ficha: vistaFicha, bat_sesion: vistaSesion,
     bat_unidades: vistaUnidades, bat_unidad: vistaUnidad,
-    bat_informes: vistaInformes, bat_etiquetas: vistaEtiquetasBat, bat_accesos: vistaAccesos },
+    bat_informes: vistaInformes, bat_etiquetas: vistaEtiquetasBat, bat_respaldo: vistaRespaldo,
+    bat_accesos: vistaAccesos },
   abrirCodigo,
   // para pruebas
   _logica: { leerCSVFluke, analizarSesion, tendencia }

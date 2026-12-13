@@ -676,12 +676,22 @@ async function vistaEstado(c) {
 
   const filas = sistemas.filter(s => s.activo !== false).map(s => resumenSistema(s, sesiones));
   const filtro = el('input', { type: 'search', placeholder: 'Buscar por TAG, nombre o ubicación…' });
+  const selTipo = selectDe(TIPOS, '', 'Todos los tipos');
+  const selEstado = selectDe({ ...ESTADO_TXT, vencida: 'Medición vencida' }, '', 'Todos los estados');
   const lista = el('div');
+  let visibles = filas;
+  const textoFiltro = () => [selTipo.value && TIPOS[selTipo.value], selEstado.value && ESTADO_TXT[selEstado.value] || (selEstado.value === 'vencida' ? 'medición vencida' : ''),
+    filtro.value.trim() && `"${filtro.value.trim()}"`].filter(Boolean).join(' · ');
   const pintar = () => {
     const f = (filtro.value || '').toLowerCase();
     const vis = filas.filter(x => !f || `${x.s.tag} ${x.s.nombre} ${x.s.ubicacion || ''}`.toLowerCase().includes(f))
+      .filter(x => !selTipo.value || x.s.tipo === selTipo.value)
+      .filter(x => !selEstado.value || (selEstado.value === 'vencida' ? x.prox.vencida : x.estado === selEstado.value))
       .sort((a, b) => GRAVEDAD[b.estado] - GRAVEDAD[a.estado] || (b.prox.vencida - a.prox.vencida) || a.s.tag.localeCompare(b.s.tag));
-    poner(lista, tabla(['TAG', 'Equipo', 'Ubicación', 'Tipo', 'Banco', 'Última medición', 'Estado', 'Próxima', ''],
+    visibles = vis;
+    btnInforme.textContent = textoFiltro() ? `Informe de lo filtrado (${vis.length})` : 'Informe de estado general';
+    if (!vis.length) return poner(lista, el('p', { class: 'vacio', text: 'Ningún equipo con ese filtro.' }));
+    poner(lista, tabla(['TAG', 'Equipo', 'Ubicación', 'Tipo', 'Banco', 'Última medición', 'Estado', 'Próxima'],
       vis.map(x => [
         el('b', { text: x.s.tag }),
         x.s.nombre,
@@ -694,11 +704,10 @@ async function vistaEstado(c) {
                (x.ultimaSes.fotos || []).length ? null : el('small', { class: 'falta', text: 'sin fotos' })])
           : '—',
         x.ultima ? el('span', {}, [pill(x.estado), x.detalle ? el('small', { class: 'bat-sub', text: x.detalle }) : null]) : pill('sin_dato', 'Sin medir'),
-        el('span', { class: 'pill ' + (x.prox.vencida ? 'bad' : x.prox.dias <= 14 ? 'warn' : 'neutro'), text: x.prox.txt }),
-        el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirSistema(x.s.id) })
-      ]), { etiquetas: true }));
+        el('span', { class: 'pill ' + (x.prox.vencida ? 'bad' : x.prox.dias <= 14 ? 'warn' : 'neutro'), text: x.prox.txt })
+      ]), { etiquetas: true, alFila: i => abrirSistema(vis[i].s.id) }));
   };
-  filtro.addEventListener('input', pintar);
+  filtro.addEventListener('input', pintar); selTipo.addEventListener('change', pintar); selEstado.addEventListener('change', pintar);
 
   const n = { equipos: filas.length, bat: sistemas.flatMap(s => s.bancos).reduce((t, b) => t + banco.qty(b), 0),
     falla: filas.filter(x => GRAVEDAD[x.estado] >= 2).length, aviso: filas.filter(x => x.estado === 'aviso').length,
@@ -710,10 +719,10 @@ async function vistaEstado(c) {
       kpi(n.aviso, 'para vigilar', n.aviso ? 'aviso' : ''),
       kpi(n.vencidas, 'mediciones vencidas o pendientes', n.vencidas ? 'aviso' : '')
     ]),
-    el('div', { class: 'buscador' }, [filtro]),
+    el('div', { class: 'buscador fila' }, [filtro, selTipo, selEstado]),
     lista);
   btnInforme.disabled = false;
-  btnInforme.onclick = () => informeFlota(filas);
+  btnInforme.onclick = () => informeFlota(visibles, textoFiltro());
   pintar();
 }
 
@@ -759,7 +768,7 @@ async function gestionarAccesos(alGuardar) {
     }
     cerrarModal(); toast('Accesos guardados'); if (alGuardar) alGuardar();
   } });
-  modal('Accesos a Baterías', [
+  modal('Accesos a Baterías y UPS', [
     el('p', { class: 'ayuda', text: 'Los administradores ven y editan todo. Al resto márcalo aquí: "ve" es solo lectura e informes; "carga" permite importar mediciones, registrar reemplazos y editar equipos.' }),
     tabla(['Persona', 'Rol', 'Ve', 'Carga'], filas.map(f => [el('span', {}, [document.createTextNode(f.u.nombre), el('small', { class: 'bat-sub', text: f.u.correo || '' })]), f.u.rol, f.ver, f.edi])),
     btn]);
@@ -1025,14 +1034,13 @@ async function vistaFicha(c) {
 
   // Mediciones
   const ses = [...sesiones].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-  const tablaSes = ses.length ? tabla(['Fecha', 'Banco', 'Condición', 'Origen', 'Lecturas', 'Estado', ''], ses.map(s => {
+  const tablaSes = ses.length ? tabla(['Fecha', 'Banco', 'Condición', 'Origen', 'Lecturas', 'Estado'], ses.map(s => {
     const b = sis.bancos.find(x => x.id === s.banco_id);
     const an = b && !s.anulada ? analizarConHistoria(s, b, sesiones) : null;
     return [fFechaHora(s.fecha), b?.nombre || '—', CONDICIONES[s.condicion]?.[0] || s.condicion,
       s.origen === 'csv' ? 'CSV del tester' : 'Manual', String((s.lecturas || []).filter(l => !l.descartada).length),
-      s.anulada ? el('span', { class: 'pill neutro', text: 'Anulada' }) : pill(an?.resumen.estado || 'sin_dato'),
-      el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirSesion(s.id) })];
-  })) : el('p', { class: 'vacio', text: 'Sin mediciones todavía. Cárgalas con "+ Nueva medición": del CSV del tester o escritas a mano.' });
+      s.anulada ? el('span', { class: 'pill neutro', text: 'Anulada' }) : pill(an?.resumen.estado || 'sin_dato')];
+  }), { alFila: i => abrirSesion(ses[i].id) }) : el('p', { class: 'vacio', text: 'Sin mediciones todavía. Cárgalas con "+ Nueva medición": del CSV del tester o escritas a mano.' });
 
   const evVista = agruparEventos(eventos || []);
   const tablaEv = evVista.length ? tabla(['Fecha', 'Tipo', 'Qué pasó', ''], evVista.map(e => [
@@ -2341,10 +2349,10 @@ async function informeEquipo(sis, sesiones, inst, eventos) {
     nombreInforme(sis.tag, 'informe de equipo', selloDia(new Date().toISOString())));
 }
 
-function informeFlota(filas) {
+function informeFlota(filas, filtroTxt = '') {
   const orden = [...filas].sort((a, b) => GRAVEDAD[b.estado] - GRAVEDAD[a.estado] || a.s.tag.localeCompare(b.s.tag));
   A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, [
-    cabecera('Estado general de baterías y respaldo', `${filas.length} equipos`),
+    cabecera('Estado general de baterías y respaldo', `${filas.length} equipos${filtroTxt ? ' — filtro: ' + filtroTxt : ''}`),
     el('div', { class: 'kpis' }, [
       kpi(filas.filter(x => GRAVEDAD[x.estado] >= 2).length, 'con baterías para reemplazar o re-medir'),
       kpi(filas.filter(x => x.estado === 'aviso').length, 'para vigilar'),
@@ -2878,7 +2886,7 @@ async function vistaUnidades(c) {
     const f = (filtro.value || '').toLowerCase();
     const vis = unis.filter(u => (!selEst.value || u.estado === selEst.value) &&
       (!f || `${u.tag} ${u.n_serie || ''} ${u.marca || ''} ${u.modelo || ''} ${u.sistema_tag || ''} ${u.sistema_nombre || ''} ${u.ubicacion || ''}`.toLowerCase().includes(f)));
-    poner(lista, vis.length ? tabla(['Código', 'N° de serie', 'Batería', 'Estado', 'Dónde está', 'Desde', ''],
+    poner(lista, vis.length ? tabla(['Código', 'N° de serie', 'Batería', 'Estado', 'Dónde está', 'Desde'],
       vis.map(u => [
         el('b', { text: u.tag }),
         u.n_serie || '—',
@@ -2889,9 +2897,8 @@ async function vistaUnidades(c) {
           : u.estado === 'baja' ? (u.baja_motivo || '—') : (u.ubicacion || '—'),
         u.estado === 'instalada' ? (u.instalada_desde ? `${fFecha(u.instalada_desde)} (${edadTxt(u.instalada_desde)})` : '—')
           : u.estado === 'baja' ? (u.baja ? fFecha(u.baja) : '—')
-          : (u.ultimo_retiro ? `retirada ${fFecha(u.ultimo_retiro)}` : u.ingreso ? `ingresó ${fFecha(u.ingreso)}` : '—'),
-        el('button', { class: 'btn chico', text: 'Abrir', onclick: () => abrirUnidad(u.id) })
-      ]), { etiquetas: true })
+          : (u.ultimo_retiro ? `retirada ${fFecha(u.ultimo_retiro)}` : u.ingreso ? `ingresó ${fFecha(u.ingreso)}` : '—')
+      ]), { etiquetas: true, alFila: i => abrirUnidad(vis[i].id) })
       : el('p', { class: 'vacio', text: 'Ninguna batería con ese filtro.' }));
   };
   filtro.addEventListener('input', pintar); selEst.addEventListener('change', pintar);
@@ -3019,7 +3026,7 @@ async function escanearBateria() {
 }
 
 async function abrirCodigo(id) {
-  if (!acceso.ver) return toast('No tienes acceso al módulo Baterías', true);
+  if (!acceso.ver) return toast('No tienes acceso al módulo Baterías y UPS', true);
   const { data, error } = await q('v_unidades').select('id').eq('id', id).maybeSingle();
   if (error) return toast(error.message, true);
   if (!data) return toast(`No existe la batería ${codigoUnidad(id)}. ¿La etiqueta es de otro sistema?`, true);
@@ -3487,8 +3494,8 @@ window.BAT = {
   acceso: () => acceso.ver,
   titulos: { bat_estado: 'Equipos y estado', bat_importar: 'Importar CSV del tester', bat_ficha: 'Equipo', bat_sesion: 'Medición',
     bat_unidades: 'Inventario de baterías', bat_unidad: 'Batería',
-    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_respaldo: 'Respaldo de Baterías',
-    bat_accesos: 'Accesos a Baterías' },
+    bat_informes: 'Informes', bat_etiquetas: 'Etiquetas y números', bat_respaldo: 'Respaldo de Baterías y UPS',
+    bat_accesos: 'Accesos a Baterías y UPS' },
   anchas: ['bat_estado', 'bat_ficha', 'bat_sesion', 'bat_importar', 'bat_informes', 'bat_etiquetas', 'bat_respaldo', 'bat_accesos', 'bat_unidades', 'bat_unidad'],
   vistas: { bat_estado: vistaEstado, bat_importar: vistaImportar, bat_ficha: vistaFicha, bat_sesion: vistaSesion,
     bat_unidades: vistaUnidades, bat_unidad: vistaUnidad,

@@ -2057,3 +2057,10 @@ input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 .bat-opcion b{font-size:16px}
 .bat-opcion small{font-size:13px;color:var(--ink-3);line-height:1.45}
 .bat-opcion:hover,.bat-opcion:focus-visible{border-color:var(--acento);background:var(--acento-suave)}
+
+.tabla-caja tr.clicable{cursor:pointer}
+.tabla-caja tr.clicable:hover td{background:var(--hover,rgba(0,0,0,.04))}
+.tabla-caja tr.clicable:focus-visible{outline:2px solid var(--acento,#2a6df4);outline-offset:-2px}
+
+@keyframes sacudir{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+#modal > .sacudir,#modal .sacudir{animation:sacudir .3s}

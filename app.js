@@ -628,7 +628,7 @@ function marcarNav() {
      Baterías        (mediciones eventuales del tester, análisis e informes)
      Administración  (usuarios, accesos, auditoría; solo admin, entra por el engranaje)
    El módulo se deduce de la pantalla: cada grupo del menú lleva data-mod. */
-const MODULOS = { cm: 'Cierre de Mes', bat: 'Baterías', adm: 'Administración' };
+const MODULOS = { cm: 'Cierre de Mes', bat: 'Baterías y UPS', adm: 'Administración' };
 const MOD_ELEGIBLES = ['cm', 'bat'];
 const enMovil = () => window.matchMedia('(max-width:899px)').matches;
 // En el celular la app queda en "modo terreno": solo lo que sirve para cargar
@@ -744,9 +744,22 @@ window.matchMedia('(min-width:900px)').addEventListener?.('change', e => {
   if (e.matches) { menuAbierto(false); cerrarHoja(); }
   if (S.usuario) construirNavInferior();
 });
+/* Un formulario abierto no se cierra por accidente: tocar fuera de la ventana o apretar Escape
+   solo lo avisa (la ventana se sacude). Se cierra con la ✕ o con "Cancelar". Si la ventana
+   no tiene campos (una etiqueta, un aviso) se sigue cerrando tocando fuera. Además, un clic
+   solo cuenta si empezó Y terminó en el fondo: arrastrar para seleccionar texto de un campo
+   y soltar fuera de la ventana también cerraba el formulario y se perdía lo escrito. */
+const modalConCampos = () => !!$('#modal-cuerpo').querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea');
+function cierreAccidental() {
+  if (!modalConCampos()) return pedirCerrarModal();
+  const caja = $('#modal').firstElementChild;
+  caja?.classList.remove('sacudir'); void caja?.offsetWidth; caja?.classList.add('sacudir');
+}
+let _bajoEnFondo = false;
+$('#modal').addEventListener('pointerdown', e => { _bajoEnFondo = e.target.id === 'modal'; });
 $('#modal-cerrar').addEventListener('click', pedirCerrarModal);
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') pedirCerrarModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') pedirCerrarModal(); });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && _bajoEnFondo) cierreAccidental(); _bajoEnFondo = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') cierreAccidental(); });
 
 // Sin zoom con los dedos: la app se usa en terreno y una pantalla ampliada por
 // accidente es difícil de volver a su tamaño. iOS ignora user-scalable=no del
@@ -1056,7 +1069,7 @@ function vistaInicio(c) {
   const TARJETAS = {
     cm: () => tarjeta('cm', svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), 'Cierre de Mes',
       'Lecturas mensuales de energía, agua y gas; generadores y combustible; consumos e informes'),
-    bat: () => tarjeta('bat', svg('<rect x="2" y="7" width="18" height="12" rx="2"/><path d="M22 11v4M6 7V5h3v2M13 7V5h3v2M6 13h3M13 13h3M14.5 11.5v3"/>'), 'Baterías',
+    bat: () => tarjeta('bat', svg('<rect x="2" y="7" width="18" height="12" rx="2"/><path d="M22 11v4M6 7V5h3v2M13 7V5h3v2M6 13h3M13 13h3M14.5 11.5v3"/>'), 'Baterías y UPS',
       'UPS, fotovoltaicos y bancos: mediciones del tester, tendencias e informes')
   };
   c.append(el('section', { class: 'portada' }, [
@@ -1888,13 +1901,23 @@ function kpi(v, k, clase = '') {
 }
 function tabla(cabeceras, filas, opciones = {}) {
   const thead = el('thead', {}, [el('tr', {}, cabeceras.map(h => el('th', { text: h })))]);
-  const tbody = el('tbody', {}, filas.map(f => el('tr', {}, f.map((celda, j) => {
+  const tbody = el('tbody', {}, filas.map((f, i) => {
+    const tr = el('tr', {}, f.map((celda, j) => {
     const props = { 'data-col': cabeceras[j] || '' };
     if (opciones.num?.includes(j)) props.class = 'num';
     if (celda instanceof Node) return el('td', props, [celda]);
     props.text = String(celda ?? '—');
     return el('td', props);
-  }))));
+    }));
+    // Fila clicable: toda la fila abre el detalle; los botones internos siguen funcionando.
+    if (opciones.alFila) {
+      tr.classList.add('clicable'); tr.tabIndex = 0; tr.setAttribute('role', 'link');
+      const abrir = () => opciones.alFila(i);
+      tr.addEventListener('click', e => { if (!e.target.closest('button,a,input,select,textarea')) abrir(); });
+      tr.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === tr) abrir(); });
+    }
+    return tr;
+  }));
   return el('div', { class: 'tabla-caja' }, [el('table', {}, [thead, tbody])]);
 }
 

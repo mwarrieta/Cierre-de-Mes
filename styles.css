@@ -1967,6 +1967,11 @@ input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 .bat-tab:hover{color:var(--ink)}
 .bat-tab.sel{color:var(--mod,var(--acento-ink));border-bottom-color:var(--mod,var(--acento))}
 
+/* Línea vertical donde se cambió el banco: antes y después son baterías
+   distintas, no una continuación de la misma curva. */
+.bat-corte{stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:5 4;opacity:.65}
+.bat-corte-txt{font-size:10.5px;fill:var(--ink-3)}
+
 .bat-campo-corto{max-width:320px}
 .bat-campo-corto label{margin:0}
 

@@ -308,11 +308,19 @@ const fMes = iso => iso ? new Date(iso).toLocaleDateString('es-CL', { timeZone: 
 const hoyISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const pctTxt = x => x === null || x === undefined ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))} %`;
 const pill = (estado, txt) => el('span', { class: 'pill ' + (ESTADO_CLASE[estado] || 'neutro'), text: txt || ESTADO_TXT[estado] || estado });
+// desde puede venir como día suelto ('2025-01-12') o con hora: las
+// instalaciones ahora guardan el momento del cambio, no solo el día.
+const aFecha = v => new Date(String(v).length === 10 ? v + 'T12:00:00' : v);
+// Un control de pantalla da hora local o solo el día; a la base va siempre ISO.
+const aMomentoISO = v => (v ? new Date(String(v).length === 10 ? v + 'T00:00:00' : v) : new Date()).toISOString();
+const ahoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const edadTxt = desde => {
   if (!desde) return '—';
-  const m = Math.floor((Date.now() - new Date(desde + 'T12:00:00')) / (30.44 * 86400e3));
+  const m = Math.floor((Date.now() - aFecha(desde)) / (30.44 * 86400e3));
   return m < 12 ? `${m} meses` : `${(m / 12).toLocaleString('es-CL', { maximumFractionDigits: 1 })} años`;
 };
+// mismo día en los dos extremos → la hora es lo único que los distingue
+const fMomento = (iso, otro) => (otro && fFecha(iso) === fFecha(otro)) ? fFechaHora(iso) : fFecha(iso);
 const duracionTxt = (desde, hasta) => {
   const m = Math.round((new Date(hasta) - new Date(desde)) / (30.44 * 86400e3));
   return m < 12 ? `${m} meses` : `${(m / 12).toLocaleString('es-CL', { maximumFractionDigits: 1 })} años`;
@@ -469,7 +477,7 @@ function dibujoBanco(b, analisis, { compacto = false } = {}) {
 
 /* Gráfico de líneas de la resistencia en el tiempo, una línea por posición.
    series: [{ nombre, puntos: [{ t, r, estado }] }] */
-function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo', limite = null, alto = 260, unidad = 'mΩ' } = {}) {
+function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo', limite = null, alto = 260, unidad = 'mΩ', cortes = [] } = {}) {
   const pts = series.flatMap(s => s.puntos).filter(p => Number.isFinite(p.r));
   if (!pts.length) return el('p', { class: 'vacio', text: 'Todavía no hay mediciones para graficar.' });
   const W = 760, H = alto, ml = 46, mr = 16, mt = 14, mb = 30;
@@ -488,10 +496,27 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
       S_('text', { x: ml - 6, y: y + 3.5, class: 'ejeY' }, [document.createTextNode(nD(v, v < 10 ? 1 : 0))]));
   }
   const fechas = [...new Set(pts.map(p => p.t))].sort((a, b) => a - b);
+  // dos mediciones del mismo día quedan una encima de otra si el eje dice el
+  // mes: cuando hay fechas que comparten mes se rotula con el día.
+  const porMes = new Set(fechas.map(t => fMes(new Date(t).toISOString())));
+  const rotulo = t => porMes.size < fechas.length
+    ? new Date(t).toLocaleDateString('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: 'short' })
+    : fMes(new Date(t).toISOString());
   const paso = Math.max(1, Math.ceil(fechas.length / 7));
   fechas.forEach((t, i) => { if (i % paso === 0 || i === fechas.length - 1)
     svg.append(S_('text', { x: X(t), y: H - 10, class: 'ejeX', style: fechas.length > 1 && i === fechas.length - 1 ? 'text-anchor:end' : (i === 0 && fechas.length > 1 ? 'text-anchor:start' : null) },
-      [document.createTextNode(fMes(new Date(t).toISOString()))])); });
+      [document.createTextNode(rotulo(t))])); });
+
+  // Marca de reemplazo: lo que hay antes y lo que hay después son baterías
+  // distintas, así que la línea no debe cruzarla ni parecer una tendencia.
+  const cs = [...new Set(cortes.map(c => new Date(c).getTime()))].filter(t => t > t0 && t < t1).sort((a, b) => a - b);
+  for (const t of cs) {
+    svg.append(S_('line', { x1: X(t), x2: X(t), y1: mt, y2: H - mb, class: 'bat-corte' }));
+    const tx = S_('text', { x: X(t) - 4, y: mt + 10, class: 'bat-corte-txt', style: 'text-anchor:end' },
+      [document.createTextNode('cambio de banco')]);
+    tx.append(S_('title', {}, [document.createTextNode(`Reemplazo · ${fFechaHora(new Date(t).toISOString())}`)]));
+    svg.append(tx);
+  }
   svg.append(S_('text', { x: 4, y: 10, class: 'ejeY', style: 'text-anchor:start' }, [document.createTextNode(unidad)]));
   if (limite) svg.append(S_('line', { x1: ml, x2: W - mr, y1: Y(limite), y2: Y(limite), class: 'bat-limite' }),
     S_('text', { x: W - mr - 2, y: Y(limite) - 4, class: 'bat-limite-txt' }, [document.createTextNode('límite')]));
@@ -500,10 +525,19 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
     const p = s.puntos.filter(x => Number.isFinite(x.r)).sort((a, b) => a.t - b.t);
     if (!p.length) return;
     const color = s.color || paleta[i % paleta.length];
-    if (p.length > 1) svg.append(S_('polyline', { points: p.map(x => `${X(x.t)},${Y(x.r)}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+    // un tramo por período entre reemplazos: así no se dibuja una pendiente
+    // entre la batería que salió y la que entró, que no significa nada
+    const tramos = [[]];
+    for (const x of p) {
+      if (tramos[tramos.length - 1].length && cs.some(t => tramos[tramos.length - 1][tramos[tramos.length - 1].length - 1].t < t && t <= x.t)) tramos.push([]);
+      tramos[tramos.length - 1].push(x);
+    }
+    for (const tr of tramos) if (tr.length > 1)
+      svg.append(S_('polyline', { points: tr.map(x => `${X(x.t)},${Y(x.r)}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     for (const x of p) {
       const c = S_('circle', { cx: X(x.t), cy: Y(x.r), r: x.r > yMax ? 5 : 3.5, fill: x.r > yMax ? COLOR.revisar : color });
-      c.append(S_('title', {}, [document.createTextNode(`${s.nombre} · ${fFecha(new Date(x.t).toISOString())} · ${nD(x.r, 2)} ${unidad}`)]));
+      c.append(S_('title', {}, [document.createTextNode(`${s.nombre} · ${fFechaHora(new Date(x.t).toISOString())} · ${nD(x.r, 2)} ${unidad}`
+        + (x.bateria ? ` · ${x.bateria}` : ''))]));
       svg.append(c);
     }
   });
@@ -918,10 +952,14 @@ function bloqueBanco(sis, b, sesiones, inst) {
   const vacias = b.posiciones.filter(p => !actual.has(p.id));
 
   const lim = Number(b.r_ref_mohm) > 0 ? Number(b.r_ref_mohm) * (1 + b.umbral_falla_pct / 100) : null;
+  const tagDe = new Map(inst.map(i => [i.unidad?.id, i.unidad?.tag]).filter(([k]) => k));
+  // cada retiro es un corte: lo medido antes y lo medido después son baterías
+  // distintas y el gráfico no las puede unir con una línea
+  const cortes = inst.filter(i => i.hasta).map(i => i.hasta);
   const series = b.posiciones.map(p => ({
     nombre: `Pos. ${p.orden}`,
     puntos: delBanco.flatMap(s => (s.lecturas || []).filter(l => l.posicion_id === p.id && !l.descartada && l.r_mohm !== null)
-      .map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm) })))
+      .map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm), bateria: tagDe.get(l.unidad_id) })))
   }));
 
   // tabla de posiciones con la batería instalada y su tendencia
@@ -970,7 +1008,7 @@ function bloqueBanco(sis, b, sesiones, inst) {
     ult ? el('p', { class: 'ayuda', html: `Última medición: <b>${esc(fFechaHora(ult.fecha))}</b> · ${esc(CONDICIONES[ult.condicion]?.[0] || '')} · estado ${esc(ESTADO_TXT[an.resumen.estado])}` })
         : el('p', { class: 'banda warn', text: 'Este banco todavía no tiene mediciones.' }),
     el('div', { class: 'bat-dibujo-caja' }, [dibujoBanco(b, an)]),
-    series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim }) : null,
+    series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, cortes }) : null,
     tabla(['Pos.', 'TAG', b.n_paralelo > 1 ? 'Cadena · lugar' : 'Lugar', 'Batería (serie)', 'Instalada', 'Última R', 'Último V', 'Estado', 'Tendencia', ''], filas, { etiquetas: true })
   ]);
 }
@@ -996,7 +1034,7 @@ function formUnidad(b, { conSerie = true } = {}) {
 }
 
 async function reemplazar(sis, b, p, inst) {
-  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const fecha = el('input', { type: 'datetime-local', value: ahoraLocal() });
   const motivo = el('input', { placeholder: 'Ej.: resistencia +55 % sobre su base, hinchada…' });
   const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'baja');
   const origen = selectDe({ taller: 'Una batería que está en el taller', nueva: 'Una batería nueva, que cargo ahora' }, 'taller');
@@ -1018,7 +1056,7 @@ async function reemplazar(sis, b, p, inst) {
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Registrar reemplazo', onclick: async () => {
     if (origen.value === 'taller' && !selU.value) return toast('Elige la batería que entra', true);
     btn.disabled = true;
-    const r = await rpc('instalar', { p_posicion: p.id, p_fecha: fecha.value || hoyISO(),
+    const r = await rpc('instalar', { p_posicion: p.id, p_fecha: aMomentoISO(fecha.value),
       p_motivo: motivo.value.trim() || null, p_destino: destino.value,
       p_unidad: origen.value === 'taller' ? Number(selU.value) : null,
       p_nueva: origen.value === 'nueva' ? fu.leer() : null });
@@ -1031,7 +1069,7 @@ async function reemplazar(sis, b, p, inst) {
       el('span', { html: `instalada<br><b>${esc(fFecha(inst.desde))}</b>` }),
       el('span', { html: `en servicio<br><b>${esc(edadTxt(inst.desde))}</b>` })
     ]) : el('p', { class: 'banda warn', text: 'La posición está vacía: solo se instala la nueva.' }),
-    el('div', { class: 'bat-3col' }, [campo('Fecha del cambio', fecha), campo('Motivo del retiro', motivo),
+    el('div', { class: 'bat-3col' }, [campo('Fecha y hora del cambio', fecha, AYUDA), campo('Motivo del retiro', motivo),
       inst ? campo('La que sale', destino) : null]),
     el('h3', { text: 'Batería que entra', style: 'margin-top:14px' }),
     campo('De dónde sale', origen), zonaOrigen, btn
@@ -1094,7 +1132,7 @@ async function poblarBanco(sis, b, inst) {
     const ids = (r.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x);
     if (ids.length !== vacias.length) return fallar('Se crearon las baterías pero no se pudo leer su código. Revisa el inventario antes de repetir.');
     for (let i = 0; i < vacias.length; i++) {
-      const ri = await rpc('instalar', { p_posicion: vacias[i].id, p_unidad: ids[i], p_fecha: f });
+      const ri = await rpc('instalar', { p_posicion: vacias[i].id, p_unidad: ids[i], p_fecha: aMomentoISO(f) });
       if (ri.error) return fallar(`Quedó a medias en la posición ${vacias[i].orden}: ${ri.error.message}. Las que alcanzaron a instalarse ya están; vuelve a entrar para completar el resto.`);
     }
     cerrarModal(); toast(`${vacias.length} baterías registradas`); abrirSistema(sis.id);
@@ -1135,7 +1173,7 @@ async function reemplazarTodo(sis, b) {
   const usados = (ya || []).map(x => x.tag);
   const n = banco.qty(b);
 
-  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const fecha = el('input', { type: 'datetime-local', value: ahoraLocal() });
   const motivo = el('input', { value: 'Reemplazo del banco completo' });
   const destino = selectDe({ baja: 'Se dan de baja', taller: 'Vuelven al taller' }, 'baja');
   const tag0 = el('input', { value: sugerirTagUnidad(usados), placeholder: 'Ej.: BAT-061' });
@@ -1158,9 +1196,9 @@ async function reemplazarTodo(sis, b) {
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: rotulo, onclick: async () => {
     const tags = tagsCorrelativos(tag0.value, n);
     if (!tags) return toast('Revisa el código inicial', true);
-    const f = fecha.value || hoyISO();
+    const f = aMomentoISO(fecha.value);
     const base = fu.leer();
-    if (!confirm(`Se retiran las ${n} baterías actuales con fecha ${fFecha(f)} y se instalan las nuevas. ¿Seguir?`)) return;
+    if (!confirm(`Se retiran las ${n} baterías actuales el ${fFechaHora(f)} y se instalan las nuevas. ¿Seguir?`)) return;
     const lista = series.value.split(/\r?\n/).map(x => x.trim());
     const orden = [...b.posiciones].sort((x, y) => x.orden - y.orden);
     const fallar = m => { btn.disabled = false; btn.textContent = rotulo; toast(m, true); };
@@ -1201,8 +1239,8 @@ async function reemplazarTodo(sis, b) {
 
   modal(`Reemplazo completo · ${b.nombre}`, [
     el('p', { class: 'ayuda', text: 'Las mediciones anteriores se conservan amarradas a las baterías que salen. Las nuevas parten con su propia línea base en la primera medición.' }),
-    el('p', { class: 'banda acento', text: 'La fecha del cambio ordena todo lo demás: una lectura con fecha anterior queda con el banco que sale y una posterior, con el que entra. Si la medición que motivó el cambio todavía no está cargada, cárgala antes con su fecha real.' }),
-    el('div', { class: 'bat-3col' }, [campo('Fecha del cambio', fecha), campo('Motivo', motivo), campo('Las que salen', destino)]),
+    el('p', { class: 'banda acento', text: 'El momento del cambio ordena todo lo demás: una lectura anterior queda con el banco que sale y una posterior, con el que entra. Lo normal es medir en la mañana y cambiar en la tarde: por eso va con hora. Si la medición que motivó el cambio todavía no está cargada, cárgala antes con su fecha y hora reales.' }),
+    el('div', { class: 'bat-3col' }, [campo('Fecha y hora del cambio', fecha, AYUDA), campo('Motivo', motivo), campo('Las que salen', destino)]),
     el('h3', { text: 'Baterías que entran', style: 'margin-top:14px' }), fu.nodo,
     campo('Código de la primera', tag0, 'Las demás siguen la numeración'), previa,
     campo('Números de serie', series), btn
@@ -1944,13 +1982,15 @@ async function informeEquipo(sis, sesiones, inst, eventos) {
     const fotosUlt = ult ? await fotosDataUrl(ult.fotos) : [];
     const series = b.posiciones.map(p => ({ nombre: `Pos. ${p.orden}`, puntos: ses.flatMap(s => (s.lecturas || [])
       .filter(l => l.posicion_id === p.id && !l.descartada && l.r_mohm !== null).map(l => ({ t: new Date(s.fecha).getTime(), r: Number(l.r_mohm) }))) }));
+    const cortes = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id)).map(i => i.hasta);
     const actual = new Map(inst.filter(i => !i.hasta).map(i => [i.posicion_id, i]));
     partes.push(
       el('h2', { text: `${b.nombre} — ${descripcionBanco(b)} → ${nominalBanco(b)}` }),
       an ? el('p', { text: `Última medición ${fFechaHora(ult.fecha)} · ${CONDICIONES[ult.condicion]?.[0]} · estado ${ESTADO_TXT[an.resumen.estado]} · ${ses.length} mediciones registradas` }) : el('p', { text: 'Sin mediciones.' }),
       el('div', { class: 'bat-inf-dibujo' }, [dibujoBanco(b, an, { compacto: true })]),
-      series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 220 }) : null,
-      tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad', ...ses.slice(-6).map(s => fFecha(s.fecha))],
+      series.some(s => s.puntos.length) ? graficoTendencia(series, { limite: lim, alto: 220, cortes }) : null,
+      tablaInf(['Pos.', 'TAG', 'Batería', 'N° de serie', 'Instalada', 'Antigüedad',
+        ...ses.slice(-6).map((s, i, ar) => ar.some((x, j) => j !== i && fFecha(x.fecha) === fFecha(s.fecha)) ? fFechaHora(s.fecha) : fFecha(s.fecha))],
         b.posiciones.map(p => {
           const i = actual.get(p.id);
           return [String(p.orden), p.tag, i?.unidad?.tag || '—', i?.unidad?.n_serie || '—', i ? fFecha(i.desde) : '—', i ? edadTxt(i.desde) : '—',
@@ -1964,7 +2004,7 @@ async function informeEquipo(sis, sesiones, inst, eventos) {
     );
     const retiradas = inst.filter(i => i.hasta && b.posiciones.some(p => p.id === i.posicion_id));
     if (retiradas.length) partes.push(el('h2', { text: 'Baterías retiradas' }), tablaInf(['Pos.', 'Batería', 'N° de serie', 'Instalada', 'Retirada', 'Duró', 'Motivo'],
-      retiradas.map(i => [String(b.posiciones.find(p => p.id === i.posicion_id)?.orden), i.unidad?.tag || '—', i.unidad?.n_serie || '—', fFecha(i.desde), fFecha(i.hasta),
+      retiradas.map(i => [String(b.posiciones.find(p => p.id === i.posicion_id)?.orden), i.unidad?.tag || '—', i.unidad?.n_serie || '—', fMomento(i.desde, i.hasta), fMomento(i.hasta, i.desde),
         duracionTxt(i.desde, i.hasta),
         i.motivo_retiro || '—'])));
   }
@@ -2324,7 +2364,7 @@ async function vistaUnidad(c) {
       return [
         s ? el('button', { class: 'btn chico', text: `${s.tag} · ${s.nombre}`, onclick: () => abrirSistema(s.id) }) : '—',
         p ? `${p.tag} (pos. ${p.orden})` : '—',
-        fFecha(i.desde), i.hasta ? fFecha(i.hasta) : el('b', { text: 'acá está' }),
+        fMomento(i.desde, i.hasta), i.hasta ? fMomento(i.hasta, i.desde) : el('b', { text: 'acá está' }),
         duracionTxt(i.desde, i.hasta || hoyISO()), i.motivo_retiro || '—'
       ];
     })) : el('p', { class: 'ayuda', text: 'Todavía no se ha instalado en ningún equipo.' });
@@ -2454,7 +2494,7 @@ async function instalarUnidad(u) {
 
   const selS = selectDe(Object.fromEntries(conPos.map(s => [s.id, `${s.tag} · ${s.nombre}`])), conPos[0].id);
   const selP = el('select');
-  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const fecha = el('input', { type: 'datetime-local', value: ahoraLocal() });
   const motivo = el('input', { placeholder: 'Por qué sale la que estaba (si hay una)' });
   const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'taller');
   const aviso = el('p', { class: 'ayuda' });
@@ -2483,7 +2523,7 @@ async function instalarUnidad(u) {
 
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Instalar', onclick: async () => {
     btn.disabled = true;
-    const r = await rpc('instalar', { p_posicion: Number(selP.value), p_unidad: u.id, p_fecha: fecha.value || hoyISO(),
+    const r = await rpc('instalar', { p_posicion: Number(selP.value), p_unidad: u.id, p_fecha: aMomentoISO(fecha.value),
       p_motivo: motivo.value.trim() || null, p_destino: destino.value });
     if (r.error) { btn.disabled = false; return toast('No se pudo instalar: ' + r.error.message, true); }
     cerrarModal(); toast('Batería instalada'); render();
@@ -2491,26 +2531,26 @@ async function instalarUnidad(u) {
   modal(`Instalar ${u.tag}`, [
     el('div', { class: 'bat-2col' }, [campo('Equipo', selS), campo('Posición', selP)]),
     aviso,
-    el('div', { class: 'bat-3col' }, [campo('Fecha', fecha), campo('Motivo del retiro', motivo), campo('La que sale', destino)]),
+    el('div', { class: 'bat-3col' }, [campo('Fecha y hora', fecha, AYUDA), campo('Motivo del retiro', motivo), campo('La que sale', destino)]),
     btn
   ], { completo: true });
 }
 
 /* Retirar la batería de una posición sin poner otra. */
 function retirarPosicion(posicionId, u, alTerminar) {
-  const fecha = el('input', { type: 'date', value: hoyISO() });
+  const fecha = el('input', { type: 'datetime-local', value: ahoraLocal() });
   const motivo = el('input', { placeholder: 'Ej.: para prueba en taller, resistencia alta…' });
   const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'taller');
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Retirar', onclick: async () => {
     btn.disabled = true;
-    const r = await rpc('retirar', { p_posicion: posicionId, p_fecha: fecha.value || hoyISO(),
+    const r = await rpc('retirar', { p_posicion: posicionId, p_fecha: aMomentoISO(fecha.value),
       p_motivo: motivo.value.trim() || null, p_destino: destino.value });
     if (r.error) { btn.disabled = false; return toast('No se pudo retirar: ' + r.error.message, true); }
     cerrarModal(); toast('Batería retirada'); (alTerminar || render)();
   } });
   modal(`Retirar ${u?.tag || 'la batería'}`, [
     el('p', { class: 'ayuda', text: 'La posición queda vacía. Sus mediciones anteriores quedan amarradas a esta batería y la acompañan donde vaya.' }),
-    el('div', { class: 'bat-3col' }, [campo('Fecha', fecha), campo('Motivo', motivo), campo('Destino', destino)]), btn
+    el('div', { class: 'bat-3col' }, [campo('Fecha y hora', fecha, AYUDA), campo('Motivo', motivo), campo('Destino', destino)]), btn
   ]);
 }
 

@@ -1929,6 +1929,7 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 .bat-leyenda-nota{font-size:10px;color:var(--ink-3);margin-top:6px}
 .bat-informe .bat-leyenda-nota{font-size:8.5px;color:#444}
 .bat-inf-meta{font-size:10px;color:#333;margin:-4px 0 8px}
+.bat-informe .bat-sub{font-size:8px;color:#555;margin-top:1px}
 .bat-informe .bat-firmas{margin-top:16px}
 .bat-informe .bat-firmas td{padding-top:18px}
 @media print{

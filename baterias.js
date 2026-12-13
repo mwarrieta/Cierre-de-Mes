@@ -297,6 +297,7 @@ async function alIniciar() {
 /* ===================================================================
    3 · FORMATO
    =================================================================== */
+const INSTRUMENTO_POR_DEFECTO = 'Fluke BT521';   // el único tester del taller
 const TIPOS = { ups: 'UPS', fv: 'Fotovoltaico', rectificador: 'Rectificador / cargador', banco_dc: 'Banco DC', otro: 'Otro' };
 const QUIMICAS = { vrla_agm: 'Plomo-ácido sellada AGM', vrla_gel: 'Plomo-ácido sellada gel', plomo_abierto: 'Plomo-ácido abierta (inundada)', litio: 'Litio (LiFePO₄)', nicd: 'Níquel-cadmio', otro: 'Otra' };
 const CONDICIONES = {
@@ -1436,6 +1437,7 @@ function pintarImport(tarjeta, x, sistemas, para) {
   const condAyuda = el('small', { class: 'ayuda' });
   cond.addEventListener('change', () => { condAyuda.textContent = CONDICIONES[cond.value]?.[1] || ''; });
   const tecnico = el('input', { value: S.usuario?.nombre || '' });
+  const instrumento = el('input', { value: INSTRUMENTO_POR_DEFECTO, placeholder: 'Con qué se midió' });
   const tamb = numInput('', { placeholder: '°C' });
   const vbanco = numInput('', { placeholder: 'V en la entrada DC del inversor' });
   const icarga = numInput('', { placeholder: 'A de salida del UPS' });
@@ -1529,6 +1531,7 @@ function pintarImport(tarjeta, x, sistemas, para) {
     try {
       const rs = await q('sesiones').insert({
         banco_id: sel.b.id, fecha: fechaISO, tipo: 'resistencia', condicion: cond.value, origen: 'csv',
+        instrumento: instrumento.value.trim() || null,
         tecnico: tecnico.value.trim() || null, temp_ambiente: aNum(tamb.value), v_banco: aNum(vbanco.value),
         i_carga: aNum(icarga.value), i_flotacion: aNum(iflot.value), observaciones: obs.value.trim() || null,
         tablas_extra: Object.keys(datos.extra).length ? datos.extra : null
@@ -1665,6 +1668,7 @@ function medicionManual(sis) {
   const fecha = el('input', { type: 'datetime-local', value: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) });
   const cond = selectDe(Object.fromEntries(Object.entries(CONDICIONES).map(([k, v]) => [k, v[0]])), '', '— elegir —');
   const tecnico = el('input', { value: S.usuario?.nombre || '' });
+  const instrumento = el('input', { value: INSTRUMENTO_POR_DEFECTO, placeholder: 'Con qué se midió' });
   const obs = el('textarea', { rows: 2 });
   const vbanco = numInput('');
   const fotos = selectorFotos();
@@ -1697,7 +1701,8 @@ function medicionManual(sis) {
     if (!filas.length) return toast('No hay lecturas', true);
     btn.disabled = true;
     const rs = await q('sesiones').insert({ banco_id: Number(selB.value), fecha: new Date(fecha.value).toISOString(), tipo: 'resistencia',
-      condicion: cond.value, origen: 'manual', tecnico: tecnico.value.trim() || null, v_banco: aNum(vbanco.value), observaciones: obs.value.trim() || null })
+      condicion: cond.value, origen: 'manual', tecnico: tecnico.value.trim() || null,
+      instrumento: instrumento.value.trim() || null, v_banco: aNum(vbanco.value), observaciones: obs.value.trim() || null })
       .select('id').single();
     if (rs.error) { btn.disabled = false; return toast(rs.error.message, true); }
     const rl = await q('lecturas').insert(filas.map(f => ({ ...f, sesion_id: rs.data.id })));
@@ -1709,7 +1714,9 @@ function medicionManual(sis) {
   modal(`Medición a mano · ${sis.tag}`, [
     el('p', { class: 'ayuda', text: 'Para mediciones sin CSV: las de papel, las viejas o las de otro instrumento. Pon la fecha en que se hizo la medición, no la de hoy: los informes y las tendencias la usan tal cual.' }),
     el('div', { class: 'bat-2col' }, [campo('Banco', selB), campo('Fecha y hora de la medición', fecha)]),
-    el('div', { class: 'bat-3col' }, [campo('Condición *', cond), campo('Técnico', tecnico), campo('Voltaje del banco (V)', vbanco)]),
+    el('div', { class: 'bat-3col' }, [campo('Condición *', cond), campo('Técnico', tecnico),
+      campo('Instrumento', instrumento, 'Con qué se midió. Si la lectura viene de un informe viejo de otro equipo, cámbialo.')]),
+    el('div', { class: 'bat-2col' }, [campo('Voltaje del banco (V)', vbanco)]),
     zona, campo('Observaciones', obs),
     el('h3', { text: 'Respaldo de dónde salió esta medición' }), evid.nodo,
     el('h3', { text: 'Fotos' }), fotos.nodo, btn
@@ -1892,16 +1899,18 @@ function editarSesion({ ses }) {
   const fecha = el('input', { type: 'datetime-local', value: new Date(new Date(ses.fecha).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) });
   const cond = selectDe(Object.fromEntries(Object.entries(CONDICIONES).map(([k, v]) => [k, v[0]])), ses.condicion);
   const tecnico = el('input', { value: ses.tecnico || '' });
+  const instrumento = el('input', { value: ses.instrumento || '' , placeholder: INSTRUMENTO_POR_DEFECTO });
   const tamb = numInput(ses.temp_ambiente), vb = numInput(ses.v_banco), ic = numInput(ses.i_carga), ifl = numInput(ses.i_flotacion);
   const obs = el('textarea', { rows: 3, value: ses.observaciones || '' });
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:14px', text: 'Guardar', onclick: async () => {
     const r = await q('sesiones').update({ fecha: new Date(fecha.value).toISOString(), condicion: cond.value, tecnico: tecnico.value.trim() || null,
+      instrumento: instrumento.value.trim() || null,
       temp_ambiente: aNum(tamb.value), v_banco: aNum(vb.value), i_carga: aNum(ic.value), i_flotacion: aNum(ifl.value), observaciones: obs.value.trim() || null }).eq('id', ses.id);
     if (r.error) return toast(r.error.message, true);
     cerrarModal(); toast('Guardado'); render();
   } });
   modal('Datos de la medición', [el('div', { class: 'bat-2col' }, [campo('Fecha y hora', fecha), campo('Condición', cond)]),
-    el('div', { class: 'bat-2col' }, [campo('Técnico', tecnico), campo('T. ambiente (°C)', tamb)]),
+    el('div', { class: 'bat-3col' }, [campo('Técnico', tecnico), campo('Instrumento', instrumento), campo('T. ambiente (°C)', tamb)]),
     el('div', { class: 'bat-3col' }, [campo('V del banco', vb), campo('I de la carga (A)', ic), campo('I de flotación (A)', ifl)]),
     campo('Observaciones', obs), btn]);
 }
@@ -2076,7 +2085,8 @@ function partesSesion(ctx, imgs, conclusionTxt) {
     el('p', { class: 'bat-inf-meta', text: [
       `Realizó: ${ses.tecnico || 'no registrado'}`,
       `Condición del banco: ${CONDICIONES[ses.condicion]?.[0] || ses.condicion}`,
-      `Instrumento: ${ses.origen === 'csv' ? 'Fluke BT521 (CSV del tester)' : 'ingreso manual'}`
+      `Instrumento: ${ses.instrumento || 'no registrado'}`,
+      `Ingreso: ${ses.origen === 'csv' ? 'CSV del tester' : 'a mano'}`
     ].join('   ·   ') }),
     el('div', { class: 'kpis' }, [
       kpi(`${nD(r.rMed, 2)} mΩ`, 'resistencia mediana'), kpi(`${nD(r.rMin, 2)}–${nD(r.rMax, 2)} mΩ`, 'mínima–máxima'),
@@ -2192,7 +2202,8 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
             const a = analizarConHistoria(s, b, sesiones);
             const tg = [...new Set((s.lecturas || []).map(l => inst.find(i => i.unidad?.id === l.unidad_id)?.unidad?.tag).filter(Boolean))].sort();
             return [fFechaHora(s.fecha), CONDICIONES[s.condicion]?.[0] || s.condicion,
-              `${s.tecnico || '—'} (${s.origen === 'csv' ? 'CSV' : 'manual'})`,
+              el('span', {}, [document.createTextNode(s.tecnico || '—'),
+                el('small', { class: 'bat-sub', text: [s.instrumento, s.origen === 'csv' ? 'CSV' : 'a mano'].filter(Boolean).join(' · ') })]),
               !tg.length ? '—' : tg.length === 1 ? tg[0] : `${tg[0]} a ${tg[tg.length - 1]}`,
               String((s.lecturas || []).filter(l => !l.descartada).length),
               nD(a.resumen.rMed, 2), `${nD(a.resumen.rMin, 2)}–${nD(a.resumen.rMax, 2)}`,

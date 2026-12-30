@@ -318,7 +318,7 @@ if (typeof window === 'undefined') {
    =================================================================== */
 let A, el, $, $$, esc, toast, modal, cerrarModal, poner, ir, render, tabla, kpi, num, sb, S, DB;
 let acceso = { ver: false, editar: false, admin: false };
-const st = { sistemaId: null, sesionId: null, unidadId: null };   // qué ficha está abierta
+const st = { sistemaId: null, sesionId: null, unidadId: null, rotulosDe: null };   // qué ficha está abierta
 
 function enlazar() {
   A = window.APP;
@@ -1132,7 +1132,7 @@ function bloqueBanco(sis, b, sesiones, inst) {
           onclick: () => poblarBanco(sis, b, inst) }) : null,
         acceso.editar ? el('button', { class: 'btn chico', text: 'Editar banco', onclick: () => editarBanco(b, sis, sesiones.some(s => s.banco_id === b.id)) }) : null,
         acceso.editar && vacias.length < b.posiciones.length ? el('button', { class: 'btn chico', text: 'Reemplazo del banco completo', onclick: () => reemplazarTodo(sis, b) }) : null,
-        acceso.editar ? el('button', { class: 'btn chico', text: 'Etiquetas QR', onclick: () => etiquetasBanco(sis, b) }) : null
+        acceso.editar ? el('button', { class: 'btn chico', text: 'Rótulos del rack', onclick: () => { st.rotulosDe = sis.id; ir('bat_etiquetas'); } }) : null
       ])
     ]),
     vacias.length ? el('p', { class: 'banda warn', text: vacias.length === b.posiciones.length
@@ -1393,29 +1393,6 @@ function nuevoEvento(sis) {
     cerrarModal(); toast('Evento guardado'); abrirSistema(sis.id);
   } });
   modal(`Evento · ${sis.tag}`, [el('div', { class: 'bat-2col' }, [campo('Fecha', fecha), campo('Tipo', tipo)]), campo('Descripción', desc), btn]);
-}
-
-function etiquetasBanco(sis, b) {
-  if (typeof window.QR === 'undefined' && typeof window.qrcode === 'undefined') {
-    toast('No está cargado el generador de QR', true); return;
-  }
-  const hoja = el('div', { class: 'hoja-informe' }, [
-    el('h1', { text: `${sis.tag} · ${b.nombre} — etiquetas de posición` }),
-    el('p', { text: 'Pegar cada etiqueta en su batería. Medir siempre en este orden: así la lectura 001 del tester es la posición 1.' }),
-    el('div', { class: 'etiquetas', style: 'margin-top:10px' }, b.posiciones.map(p => el('div', { class: 'etiqueta equipo' }, [
-      el('div', { class: 'qr', html: qrSVG(p.tag) }),
-      el('div', { class: 'txt' }, [el('span', { class: 'que', text: 'BATERÍA · POSICIÓN' }), el('strong', { text: `${p.orden}` }),
-        el('span', { class: 'cod', text: p.tag }), el('span', { class: 'pie', text: `${sis.nombre}${b.n_paralelo > 1 ? ` · cadena ${p.cadena}` : ''}` })])
-    ])))
-  ]);
-  A.imprimirHoja(hoja);
-}
-function qrSVG(texto) {
-  try {
-    if (typeof qrcode === 'function') { const qq = qrcode(0, 'M'); qq.addData(texto); qq.make(); return qq.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); }
-    if (window.QR?.svg) return window.QR.svg(texto);
-  } catch (e) { console.warn(e); }
-  return `<svg viewBox="0 0 10 10"><text x="0" y="6" font-size="2">${esc(texto)}</text></svg>`;
 }
 
 /* ===================================================================
@@ -2872,7 +2849,7 @@ const descUnidad = u => [u.marca, u.modelo].filter(Boolean).join(' ') +
 /* ------------------------------------------------------- inventario */
 async function vistaUnidades(c) {
   const cab = el('div', { class: 'fila entre seccion' }, [
-    el('p', { class: 'ayuda crece', text: 'Todas las baterías, estén donde estén: en el taller esperando, instaladas en un equipo o dadas de baja. Cada una lleva su código pegado encima y lo conserva toda su vida.' }),
+    el('p', { class: 'ayuda crece', text: 'Todas las baterías, estén donde estén: en el taller esperando, instaladas en un equipo o dadas de baja. Cada una tiene su código y lo conserva toda su vida.' }),
     el('button', { class: 'btn primario', text: 'Escanear una batería', onclick: escanearBateria }),
     acceso.editar ? el('button', { class: 'btn', text: '+ Baterías que llegaron', onclick: () => altaUnidades() }) : null,
     el('button', { class: 'btn', text: 'Etiquetas', onclick: () => ir('bat_etiquetas') })
@@ -3011,11 +2988,10 @@ async function altaUnidades() {
     const ids = (r.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x);
     toast(ids.length === 1 ? 'Batería cargada' : `${ids.length} baterías cargadas`);
     render();
-    if (ids.length) setTimeout(() => etiquetasDe(ids), 300);
   } });
 
   modal('Baterías que llegaron al taller', [
-    el('p', { class: 'ayuda', text: 'Se registran acá apenas llegan, antes de instalarlas. Cada una recibe su código y su etiqueta; después se instala en el equipo que haga falta.' }),
+    el('p', { class: 'ayuda', text: 'Se registran acá apenas llegan, antes de instalarlas. Cada una recibe su código; después se instala en el equipo que haga falta.' }),
     campo('Código de la primera', f.tag, 'Las demás siguen la numeración: si pones BAT-090 y son cuatro, quedan BAT-090 a BAT-093.'),
     el('div', { class: 'bat-3col' }, [campo('Marca', f.marca), campo('Modelo', f.modelo), campo('Ah', f.ah)]),
     el('div', { class: 'bat-3col' }, [campo('Voltaje (V)', f.v), campo('Química', f.quimica), campo('Fecha de fabricación', f.fab)]),
@@ -3311,7 +3287,8 @@ function retirarPosicion(posicionId, u, alTerminar) {
    Tres cosas distintas y por eso tres etiquetas, igual que el punto y el
    medidor de Cierre de Mes:
      · la UPS (o el equipo que sea) lleva su QR (SIS-…) pegado en el gabinete;
-     · la BATERÍA lleva su QR (BTR-…) pegado encima y se lo lleva puesto
+     · la BATERÍA puede llevar su QR (BTR-…), que se saca de a una desde su
+       ficha: sirve para la que anda suelta y se lo lleva puesto
        al taller, a otro equipo o a la chatarra;
      · la POSICIÓN lleva su número, pegado en el rack, y el TAG y QR de la batería
        que está puesta HOY (la instalación sin fecha de retiro). El número no
@@ -3377,7 +3354,8 @@ async function vistaEtiquetasBat(c) {
   let tab = 'rack';
 
   // ---- pestaña 1: los números del rack
-  const selSis = selectDe(Object.fromEntries(conBanco.map(s => [s.id, `${s.tag} · ${s.nombre}`])), conBanco[0]?.id ?? '', conBanco.length ? null : '— sin equipos —');
+  const selSis = selectDe(Object.fromEntries(conBanco.map(s => [s.id, `${s.tag} · ${s.nombre}`])), (conBanco.find(s => s.id === st.rotulosDe) || conBanco[0])?.id ?? '', conBanco.length ? null : '— sin equipos —');
+  st.rotulosDe = null;   // solo vale para la llegada desde la ficha del equipo
   const prevPos = el('div');
   const buscaRack = A.crearBuscador(() => pintarRack(), 'Buscar: UPS-001, posición 5, BAT-007…');
   // La batería activa de cada posición: v_unidades solo da posición a la que sigue instalada,
@@ -3405,40 +3383,7 @@ async function vistaEtiquetasBat(c) {
   };
   selSis.addEventListener('change', pintarRack);
 
-  // ---- pestaña 2: los QR de las baterías
-  const selEst = selectDe({ todas: 'Todas', taller: 'Solo las del taller', instalada: 'Solo las instaladas' }, 'todas');
-  const prevBat = el('div');
-  const buscaBat = A.crearBuscador(() => pintarBat(), 'Buscar: BAT-002, serie, marca, UPS-001…');
-  const pintarBat = () => {
-    const base = unis.filter(u => u.baja === null && (selEst.value === 'todas' || u.estado === selEst.value));
-    const consulta = buscaBat.valor().trim();
-    const busq = A.buscarEn(base, u => [u.tag, codigoUnidad(u.id), u.n_serie, u.marca, u.modelo, u.ubicacion,
-      u.sistema_tag, u.sistema_nombre, u.banco_nombre, u.posicion_tag, u.estado], consulta);
-    const vis = busq.lista;
-    const etq = vis.map(etiquetaDeUnidad);
-    const tope = busq.activa ? 30 : 6;
-    poner(prevBat,
-      busq.activa && busq.aprox
-        ? el('p', { class: 'banda warn', text: etq.length ? `Nada coincide exacto con «${consulta}». Estas se parecen:` : `Nada coincide con «${consulta}», ni parecido.` })
-        : null,
-      el('div', { class: 'fila' }, [
-        el('div', { class: 'bat-campo-corto' }, [campo('Cuáles', selEst)]),
-        el('button', { class: 'btn primario', style: 'align-self:flex-end', disabled: !etq.length || null,
-          text: 'Imprimir', onclick: () => A.imprimirEtiquetas(etq) }),
-        el('button', { class: 'btn', style: 'align-self:flex-end', disabled: !etq.length || null,
-          text: 'Descargar como imágenes', onclick: e => A.descargarQR(etq, e.target) })
-      ]),
-      el('p', { class: 'ayuda', id: 'qr-paso' }),
-      el('p', { class: 'ayuda', text: etq.length
-        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'}${busq.activa ? ' (las de la búsqueda; imprimir y descargar usan estas)' : ''} · entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.`
-        : 'Ninguna batería con ese filtro.' }),
-      etq.length ? el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen y pegarla en tu plantilla. Con Mayús + clic se copia solo el QR.' }) : null,
-      el('div', { class: 'etiquetas vista-previa' }, etq.slice(0, tope).map(A.etiquetaCopiable)),
-      etq.length > tope ? el('p', { class: 'ayuda', text: `Vista previa de ${tope} de ${etq.length}; se imprimen todas.${busq.activa ? '' : ' Para ver una en particular, búscala arriba.'}` }) : null);
-  };
-  selEst.addEventListener('change', pintarBat);
-
-  // ---- pestaña 3: los QR de las UPS
+  // ---- pestaña 2: los QR de las UPS
   const activos = sistemas.filter(s => s.activo !== false);
   const tiposHay = Object.keys(TIPOS).filter(t => activos.some(s => s.tipo === t));
   const selTipo = selectDe({ todos: 'Todos los equipos', ...Object.fromEntries(tiposHay.map(t => [t, TIPOS[t]])) }, tiposHay.includes('ups') ? 'ups' : 'todos');
@@ -3470,7 +3415,7 @@ async function vistaEtiquetasBat(c) {
   selTipo.addEventListener('change', pintarSis);
 
   const pintar = () => {
-    poner(cual, ...[['rack', 'Números para el rack'], ['bat', 'QR de las baterías'], ['sis', 'QR de las UPS']].map(([k, txt]) =>
+    poner(cual, ...[['rack', 'Números para el rack'], ['sis', 'QR de las UPS']].map(([k, txt]) =>
       el('button', { type: 'button', class: 'bat-tab' + (tab === k ? ' sel' : ''), text: txt,
         onclick: () => { tab = k; pintar(); } })));
     if (tab === 'rack') {
@@ -3479,16 +3424,11 @@ async function vistaEtiquetasBat(c) {
         conBanco.length ? el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]) : null,
         conBanco.length ? campo('Buscar posición o batería', buscaRack.caja) : null, prevPos);
       pintarRack();
-    } else if (tab === 'sis') {
+    } else {
       poner(panel,
         el('p', { class: 'ayuda', text: 'Una por equipo, para pegar en el gabinete. Al escanearla desde la app se abre su ficha, con sus baterías, mediciones e historial. No dice el nombre ni la ubicación, porque si el equipo se mueve la etiqueta quedaría mintiendo.' }),
         campo('Buscar un equipo', buscaSis.caja), prevSis);
       pintarSis();
-    } else {
-      poner(panel,
-        el('p', { class: 'ayuda', text: 'Una por batería, con su código. Se pega apenas llega al taller y la acompaña toda su vida: al rack, a otro equipo o a la baja. Escanéala desde Inventario para ver su historia.' }),
-        campo('Buscar una batería', buscaBat.caja), prevBat);
-      pintarBat();
     }
   };
   poner(zona, cual, panel);

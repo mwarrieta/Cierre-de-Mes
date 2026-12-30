@@ -160,8 +160,10 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
   const usaBanco = rs.length >= 2;
 
   const salida = filas.map(f => {
-    const o = { ...f, motivos: [], estado: 'ok', dev_banco: null, incr_base: null, dv: null };
-    if (f.descartada) { o.estado = 'sin_dato'; o.motivos.push('Lectura descartada'); return o; }
+    const o = { ...f, motivos: [], nota: { r: '', v: '', t: '' }, estado: 'ok', dev_banco: null, incr_base: null, dv: null };
+    // `motivos` explica el criterio completo (se ve al pasar el mouse por el estado); `nota` es
+    // lo que se lee en la tabla y en el informe: una frase corta, sin fórmulas.
+    if (f.descartada) { o.estado = 'sin_dato'; o.motivos.push('Lectura descartada'); o.nota.r = 'Lectura descartada'; return o; }
     const r = f.r_mohm, v = f.vdc;
     if (!Number.isFinite(r) && !Number.isFinite(v)) { o.estado = 'sin_dato'; return o; }
 
@@ -170,6 +172,7 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
     // resto del banco. No se aplica si se está midiendo en plena descarga.
     if (Number.isFinite(v) && condicion !== 'descarga' && v < 10.5 * k) {
       o.estado = peor(o.estado, 'falla');
+      o.nota.v = 'Voltaje muy bajo';
       o.motivos.push(`${dec(v)} V: bajo la tensión de fin de descarga (${dec(10.5 * k, 1)} V). La batería no está en servicio`);
     }
     // --- techo de resistencia. Si el banco declara su referencia de fábrica,
@@ -179,6 +182,7 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
       const tope = Number(banco.r_ref_mohm) > 0 ? Number(banco.r_ref_mohm) * 5 : 100 * k;
       if (r > tope) {
         o.estado = peor(o.estado, 'falla');
+        o.nota.r = 'Resistencia muy alta';
         o.motivos.push(`${dec(r)} mΩ: sobre el máximo admisible (${dec(tope, 0)} mΩ). Celda abierta o seca, no es un problema de contacto`);
       }
     }
@@ -194,6 +198,8 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
       const rel = (est, txt) => {
         const e = GRAVEDAD[est] > GRAVEDAD[techoRel] ? techoRel : est;
         o.estado = peor(o.estado, e);
+        if (e === 'falla') o.nota.r ||= 'Resistencia alta';
+        else if (e === 'aviso') o.nota.r ||= 'Resistencia algo elevada';
         o.motivos.push(e === est ? txt
           : e === 'ok' ? `${txt}, pero ${dec(r)} mΩ está bajo la referencia (${dec(rRef, 0)} mΩ): no se toma como criterio`
           : `${txt}, pero ${dec(r)} mΩ aún es bajo (reemplazo desde ${dec(3 * rRef, 0)} mΩ): solo se vigila`);
@@ -202,6 +208,7 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
         o.dev_banco = r / rMed - 1;
         if (rsTodas.length >= 3 && r > 3 * rMed) {
           o.estado = peor(o.estado, 'revisar');
+          o.nota.r ||= 'Resistencia muy distinta al resto';
           o.motivos.push(`${(r / rMed).toFixed(0)} veces la mediana del banco: lo más probable es un mal contacto de la punta; si se repite, celda abierta`);
         } else if (o.dev_banco >= uf) rel('falla', `+${pct(o.dev_banco)} sobre la mediana del banco`);
         else if (o.dev_banco >= ua) rel('aviso', `+${pct(o.dev_banco)} sobre la mediana del banco`);
@@ -229,23 +236,23 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
         if (!vJuzga) {
           if (a > 0.6 * k) o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco, pero el banco no estaba en flotación estabilizada: no se toma como criterio`);
         }
-        else if (a > 0.6 * k) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
-        else if (a > 0.3 * k) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
+        else if (a > 0.6 * k) { o.nota.v ||= o.dv < 0 ? 'Voltaje bajo' : 'Voltaje alto'; o.estado = peor(o.estado, 'falla'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
+        else if (a > 0.3 * k) { o.nota.v ||= o.dv < 0 ? 'Voltaje algo bajo' : 'Voltaje algo alto'; o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${signo(o.dv)}${dec(a)} V respecto del promedio del banco`); }
       }
       if (condicion === 'reposo') {
-        if (v < 11.8 * k) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`${dec(v)} V en reposo: descarga profunda`); }
-        else if (v < 12.3 * k) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V en reposo: no está completamente cargada`); }
+        if (v < 11.8 * k) { if (o.nota.v !== 'Voltaje muy bajo') o.nota.v = 'Descargada'; o.estado = peor(o.estado, 'falla'); o.motivos.push(`${dec(v)} V en reposo: descarga profunda`); }
+        else if (v < 12.3 * k) { o.nota.v ||= 'Carga incompleta'; o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V en reposo: no está completamente cargada`); }
       }
       if (condicion === 'flotacion' && Number(banco.v_flot_ref) > 0) {
         const ref = Number(banco.v_flot_ref);
-        if (v < ref - 0.3 * k) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V, bajo la flotación esperada (${dec(ref, 1)} V)`); }
-        if (v > ref + 0.4 * k) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V, sobre la flotación esperada (${dec(ref, 1)} V)`); }
+        if (v < ref - 0.3 * k) { o.nota.v ||= 'Voltaje algo bajo'; o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V, bajo la flotación esperada (${dec(ref, 1)} V)`); }
+        if (v > ref + 0.4 * k) { o.nota.v ||= 'Voltaje algo alto'; o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(v)} V, sobre la flotación esperada (${dec(ref, 1)} V)`); }
       }
     }
 
     if (Number.isFinite(f.temp_c)) {
-      if (f.temp_c > 35) { o.estado = peor(o.estado, 'falla'); o.motivos.push(`${dec(f.temp_c, 1)} °C: el calor acorta mucho la vida`); }
-      else if (f.temp_c > 30) { o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(f.temp_c, 1)} °C, sobre los 25 °C de diseño`); }
+      if (f.temp_c > 35) { o.nota.t = 'Temperatura alta'; o.estado = peor(o.estado, 'falla'); o.motivos.push(`${dec(f.temp_c, 1)} °C: el calor acorta mucho la vida`); }
+      else if (f.temp_c > 30) { o.nota.t = 'Temperatura algo alta'; o.estado = peor(o.estado, 'aviso'); o.motivos.push(`${dec(f.temp_c, 1)} °C, sobre los 25 °C de diseño`); }
     }
     return o;
   });
@@ -270,6 +277,9 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
   };
 }
 
+// "Resistencia muy alta · descargada"
+const notaCorta = f => ['r', 'v', 't'].map(c => f.nota?.[c]).filter(Boolean)
+  .map((t, i) => i ? t[0].toLowerCase() + t.slice(1) : t).join(' · ');
 const pct = x => `${Math.round(x * 100)} %`;
 const dec = (x, d = 2) => Number(x).toFixed(d).replace('.', ',');
 const signo = x => (x > 0 ? '+' : x < 0 ? '−' : '');
@@ -309,7 +319,7 @@ const banco = {
 
 // Para Node (pruebas): se exporta la lógica pura y se termina aquí.
 if (typeof window === 'undefined') {
-  module.exports = { partirLinea, campos, leerCSVFluke, analizarSesion, tendencia, mediana, banco, horaTesterAISO };
+  module.exports = { partirLinea, campos, leerCSVFluke, analizarSesion, notaCorta, tendencia, mediana, banco, horaTesterAISO };
   return;
 }
 
@@ -1873,7 +1883,7 @@ async function vistaSesion(c) {
         : delta !== null ? pctTxt(delta)
         : anterior ? el('small', { class: 'ayuda', text: 'no estaba' }) : '—',
       nD(f.vdc, 2), n1(f.temp_c),
-      el('span', {}, [pill(f.estado), f.motivos.length ? el('small', { class: 'bat-sub', text: f.motivos.join(' · ') }) : null])
+      el('span', { title: f.motivos.join('\n') }, [pill(f.estado), notaCorta(f) ? el('small', { class: 'bat-sub', text: notaCorta(f) }) : null])
     ];
   });
 
@@ -2214,7 +2224,7 @@ function partesSesion(ctx, imgs, conclusionTxt) {
         rv ? `${Math.round(f.r_mohm / r.rMed)}×` : pctTxt(f.dev_banco),
         rv || f.incr_base === null ? '—' : pctTxt(f.incr_base),
         rv ? '—' : d !== null ? pctTxt(d) : (anterior ? 'no estaba' : '—'), nD(f.vdc, 2),
-        estadoInf(f.estado), f.motivos.join('; ') || ''];
+        estadoInf(f.estado), notaCorta(f)];
     }), [4, 5, 6, 7, 8], [['', 4], ['Resistencia interna (mΩ)', 4], ['Voltaje', 1], ['Resultado', 2]]),
     ses.observaciones ? el('div', { class: 'bat-inf-obs' }, [el('h2', { text: 'Observaciones del trabajo' }), el('p', { text: ses.observaciones })]) : null,
     el('h2', { text: 'Conclusión y recomendación' }),

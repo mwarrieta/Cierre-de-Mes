@@ -1040,7 +1040,7 @@ async function vistaFicha(c) {
     } }); return btnInfEq; })(),
     el('button', { class: 'btn chico', text: 'Exportar lecturas (CSV)', onclick: () => exportarLecturas(sis, sesiones) }),
     el('button', { class: 'btn chico', text: 'Escanear una batería', onclick: escanearBateria }),
-    el('button', { class: 'btn chico', text: 'Etiqueta QR', onclick: () => modalEtiquetas([etiquetaDeSistema(sis)], sis.tag, 'Se pega en el gabinete del equipo. Imprímela con el QR a 2 cm de lado o más') })
+    el('button', { class: 'btn chico', text: 'Etiqueta QR', onclick: () => modalEtiquetas([etiquetaDeSistema(sis)], sis.tag, 'Se pega en el gabinete del equipo. Imprímela con el QR a 1,7 cm de lado o más') })
   ]);
 
   const bloques = [];
@@ -3313,13 +3313,15 @@ function retirarPosicion(posicionId, u, alTerminar) {
      · la UPS (o el equipo que sea) lleva su QR (SIS-…) pegado en el gabinete;
      · la BATERÍA lleva su QR (BTR-…) pegado encima y se lo lleva puesto
        al taller, a otro equipo o a la chatarra;
-     · la POSICIÓN lleva solo su número, pegado en el rack. No se mueve
-       nunca, así que no necesita QR ni nombrar a la batería que tiene hoy.
+     · la POSICIÓN lleva su número, pegado en el rack, y el TAG y QR de la batería
+       que está puesta HOY (la instalación sin fecha de retiro). El número no
+       cambia nunca; si se reemplaza la batería, ese rótulo se vuelve a imprimir.
    =================================================================== */
 const LEEME_BAT =
   'El QR de cada batería (BTR-…) se pega en la batería y la acompaña toda su vida:\n' +
   'al taller, a otro equipo o a la baja. Escanéalo desde la app para ver su historia.\n' +
-  'El número de posición se pega en el rack, no en la batería: la posición no se mueve.\n\n';
+  'El número de posición se pega en el rack, no en la batería: la posición no se mueve.\n' +
+  'Ese rótulo nombra a la batería instalada: si la reemplazas, imprímelo de nuevo.\n\n';
 
 const etiquetaDeUnidad = u => ({
   codigo: codigoUnidad(u.id), titulo: u.tag, clase: 'bateria', que: 'BATERÍA',
@@ -3331,6 +3333,7 @@ const etiquetaDeUnidad = u => ({
 /* La UPS: el código sale del id y no del TAG, porque el TAG se puede corregir y el QR ya
    está pegado. No lleva la ubicación ni el nombre (que suele ser el lugar: "Sala de control"):
    si el equipo se mueve, la etiqueta quedaría mintiendo. */
+const conDato = t => !!t && !/^\s*(n\/?c|s\/?d|n\/?a|-+)?\s*$/i.test(t);   // "n/c" o "s/d" no se imprimen
 const codigoSistema = id => 'SIS-' + id;
 const LEEME_SIS =
   'El QR de cada equipo (SIS-…) se pega en el gabinete de la UPS, a la vista.\n' +
@@ -3338,8 +3341,8 @@ const LEEME_SIS =
 const etiquetaDeSistema = s => ({
   codigo: codigoSistema(s.id), titulo: s.tag, clase: 'sistema', que: (s.tipo === 'otro' ? 'Equipo' : TIPOS[s.tipo] || 'Equipo').toUpperCase(),
   carpeta: 'equipos', zip: 'QR_UPS', leeme: LEEME_SIS,
-  datos: [[s.marca, s.modelo].filter(Boolean).join(' '), s.potencia_kva ? `${n1(s.potencia_kva)} kVA` : null,
-          s.n_serie ? 'Serie ' + s.n_serie : null].filter(Boolean)
+  datos: [[s.marca, s.modelo].filter(conDato).join(' '), s.potencia_kva ? `${n1(s.potencia_kva)} kVA` : null,
+          conDato(s.n_serie) ? 'Serie ' + s.n_serie : null].filter(Boolean)
 });
 
 async function etiquetasDe(ids) {
@@ -3377,16 +3380,16 @@ async function vistaEtiquetasBat(c) {
   const selSis = selectDe(Object.fromEntries(conBanco.map(s => [s.id, `${s.tag} · ${s.nombre}`])), conBanco[0]?.id ?? '', conBanco.length ? null : '— sin equipos —');
   const prevPos = el('div');
   const buscaRack = A.crearBuscador(() => pintarRack(), 'Buscar: UPS-001, posición 5, BAT-007…');
-  // Para encontrar en qué posición está una batería: el rótulo no la nombra (esa cambia),
-  // pero la búsqueda sí la conoce.
-  const tagEnPos = new Map(unis.filter(u => u.baja === null && u.posicion_id != null).map(u => [u.posicion_id, u.tag]));
+  // La batería activa de cada posición: v_unidades solo da posición a la que sigue instalada,
+  // así que después de un reemplazo aparece la que entró y no la que salió.
+  const batEnPos = new Map(unis.filter(u => u.baja === null && u.posicion_id != null).map(u => [u.posicion_id, u]));
   const pintarRack = () => {
     const s = conBanco.find(x => String(x.id) === selSis.value);
     if (!s) return poner(prevPos, el('p', { class: 'vacio', text: 'Todavía no hay equipos con banco cargado.' }));
     const todos = s.bancos.flatMap(b => b.posiciones.map(p => ({ p, b, total: b.posiciones.length })));
     const consulta = buscaRack.valor().trim();
     const busq = A.buscarEn(todos, x => [s.tag, s.nombre, x.b.nombre, x.p.tag, 'posicion', String(x.p.orden),
-      x.b.n_paralelo > 1 ? `cadena ${x.p.cadena} lugar ${x.p.lugar}` : '', tagEnPos.get(x.p.id)], consulta);
+      x.b.n_paralelo > 1 ? `cadena ${x.p.cadena} lugar ${x.p.lugar}` : '', batEnPos.get(x.p.id)?.tag], consulta);
     const nums = busq.lista;
     poner(prevPos,
       busq.activa && busq.aprox
@@ -3394,11 +3397,11 @@ async function vistaEtiquetasBat(c) {
         : null,
       el('p', { class: 'ayuda', text: `${nums.length} rótulo${nums.length === 1 ? '' : 's'}${busq.activa ? ' (los de la búsqueda; imprimir usa estos)' : ''}. Pégalos en el estante, en el orden en que vas a medir: el tester graba la lectura 001 en la posición 1.` }),
       nums.length ? el('p', { class: 'ayuda', text: 'Clic en un rótulo para copiar su imagen y pegarla en tu plantilla.' }) : null,
-      el('div', { class: 'bat-rotulos' }, nums.map(x => A.hacerCopiable(rotuloPosicion(x.p, x.b, s, x.total),
-        () => lienzoRotulo(x.p, x.b, s, x.total), `${s.tag}_posicion_${x.p.orden}`))),
+      el('div', { class: 'bat-rotulos' }, nums.map(x => A.hacerCopiable(rotuloPosicion(x.p, x.b, s, x.total, batEnPos.get(x.p.id)),
+        () => lienzoRotulo(x.p, x.b, s, x.total, batEnPos.get(x.p.id)), `${s.tag}_posicion_${x.p.orden}`))),
       el('button', { class: 'btn primario', style: 'margin-top:14px', disabled: !nums.length || null, text: 'Imprimir los rótulos',
         onclick: () => A.imprimirHoja(el('div', { class: 'hoja-etiquetas' }, [
-          el('div', { class: 'bat-rotulos' }, nums.map(x => rotuloPosicion(x.p, x.b, s, x.total)))])) }));
+          el('div', { class: 'bat-rotulos' }, nums.map(x => rotuloPosicion(x.p, x.b, s, x.total, batEnPos.get(x.p.id))))])) }));
   };
   selSis.addEventListener('change', pintarRack);
 
@@ -3459,7 +3462,7 @@ async function vistaEtiquetasBat(c) {
       ]),
       el('p', { class: 'ayuda', id: 'qr-paso' }),
       el('p', { class: 'ayuda', text: etq.length
-        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'}${busq.activa ? ' (las de la búsqueda; imprimir y descargar usan estas)' : ''} · entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.`
+        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'}${busq.activa ? ' (las de la búsqueda; imprimir y descargar usan estas)' : ''} · entran unas 30 por hoja A4: ${hojas(etq.length, 30)}.`
         : 'Ningún equipo con ese filtro.' }),
       etq.length ? el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen y pegarla en tu plantilla. Con Mayús + clic se copia solo el QR.' }) : null,
       el('div', { class: 'etiquetas vista-previa' }, etq.map(A.etiquetaCopiable)));
@@ -3472,7 +3475,7 @@ async function vistaEtiquetasBat(c) {
         onclick: () => { tab = k; pintar(); } })));
     if (tab === 'rack') {
       poner(panel,
-        el('p', { class: 'ayuda', text: 'Van pegados en el estante, no en la batería. Dicen qué posición es y en qué orden se mide. No nombran a la batería que está puesta hoy, porque esa cambia y el rótulo quedaría mintiendo.' }),
+        el('p', { class: 'ayuda', text: 'Van pegados en el estante, no en la batería. Dicen qué posición es, en qué orden se mide y qué batería está puesta hoy; el QR abre la ficha de esa batería. Si reemplazas una batería, busca su posición acá e imprime de nuevo ese rótulo: sale con la que entró.' }),
         conBanco.length ? el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]) : null,
         conBanco.length ? campo('Buscar posición o batería', buscaRack.caja) : null, prevPos);
       pintarRack();
@@ -3492,11 +3495,9 @@ async function vistaEtiquetasBat(c) {
   pintar();
 }
 
-/* La imagen del rótulo (PNG) que se copia con un clic: el mismo diseño de la vista previa,
-   dibujado en un canvas porque copiar un trozo de pantalla no da la misma imagen en todos
-   los navegadores. 1260 x 450 px. */
-function lienzoRotulo(p, b, s, total) {
-  const W = 1260, H = 450, B = 8, R = 30, NUM = 420;
+/* El dibujo del rótulo, en un canvas de 1260 x 450 px. */
+function lienzoRotulo(p, b, s, total, bat) {
+  const W = 1260, H = 450, B = 8, R = 30, NUM = 350, QR = 270, MQ = 44;
   const FUENTE = 'system-ui, "Segoe UI", Arial, sans-serif';
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const cx = cv.getContext('2d');
@@ -3505,51 +3506,67 @@ function lienzoRotulo(p, b, s, total) {
     cx.arcTo(W - B / 2, B / 2, W - B / 2, H - B / 2, R); cx.arcTo(W - B / 2, H - B / 2, B / 2, H - B / 2, R);
     cx.arcTo(B / 2, H - B / 2, B / 2, B / 2, R); cx.arcTo(B / 2, B / 2, W - B / 2, B / 2, R); cx.closePath();
   };
+  // el tamaño más grande, entre max y min, con que el texto entra en el ancho
+  const cabe = (t, peso, max, min, ancho) => {
+    let tam = max;
+    for (; tam > min; tam -= 2) { cx.font = `${peso} ${tam}px ${FUENTE}`; if (cx.measureText(t).width <= ancho) break; }
+    return tam;
+  };
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
   cx.save(); marco(); cx.clip();
   cx.fillStyle = '#000'; cx.fillRect(0, 0, NUM, H);
   cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.textBaseline = 'alphabetic';
   cx.font = `700 38px ${FUENTE}`; cx.fillText('POSICIÓN', NUM / 2, 92);
   const num = String(p.orden);
-  const tam = num.length <= 2 ? 250 : num.length === 3 ? 190 : 140;
+  const tam = num.length <= 2 ? 250 : num.length === 3 ? 180 : 135;
   cx.font = `800 ${tam}px ${FUENTE}`; cx.fillText(num, NUM / 2, 92 + 40 + tam * 0.78);
   cx.font = `600 42px ${FUENTE}`; cx.fillText(`de ${total}`, NUM / 2, H - 38);
   cx.restore();
-  // texto de la derecha: se achica lo que haga falta para que entre
-  const x0 = NUM + 50, ancho = W - x0 - 50;
-  const lineas = [[s.tag, 800, 96, '#000'],
-    [s.bancos.length > 1 ? b.nombre : (s.nombre || ''), 500, 54, '#333'],
-    b.n_paralelo > 1 ? [`cadena ${p.cadena} · lugar ${p.lugar}`, 500, 54, '#333'] : null,
-    [p.tag, 500, 40, '#777']].filter(l => l && l[0]);
-  const ajustadas = lineas.map(([t, peso, tamMax, color]) => {
-    let t2 = tamMax;
-    cx.textAlign = 'left';
-    for (; t2 > 22; t2 -= 2) { cx.font = `${peso} ${t2}px ${FUENTE}`; if (cx.measureText(t).width <= ancho) break; }
-    return { t, peso, tam: t2, color };
-  });
-  const alto = ajustadas.reduce((h, l) => h + l.tam * 1.25, 0);
-  let y = (H - alto) / 2;
+
+  // derecha: el QR de la batería y, debajo, el TAG de la posición
+  const xQR = W - MQ - QR;
+  if (bat) {
+    const alto = QR + 48, y = (H - alto) / 2;
+    const q = A.lienzoQR(codigoUnidad(bat.id), 720), n = qrcode(0, 'M'); n.addData(codigoUnidad(bat.id)); n.make();
+    const m = q.width / (n.getModuleCount() + 8) * 4;   // el margen blanco que trae el lienzo: acá sobra
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(q, m, m, q.width - m * 2, q.height - m * 2, xQR, y, QR, QR);
+    cx.imageSmoothingEnabled = true;
+    const t = cabe(p.tag, 600, 38, 22, QR + 40);
+    cx.font = `600 ${t}px ${FUENTE}`; cx.fillStyle = '#444'; cx.textAlign = 'center';
+    cx.fillText(p.tag, xQR + QR / 2, y + alto);
+  }
+
+  // centro: equipo, batería y dónde va; se achica lo que haga falta para que entre
+  const x0 = NUM + 40, ancho = (bat ? xQR : W) - x0 - 40;
+  const lineas = [];
+  const linea = (t, peso, max, color) => t && lineas.push({ t, peso, color, tam: cabe(t, peso, max, 26, ancho) });
+  linea(s.tag, 800, 92, '#000');
+  linea(bat ? bat.tag : 'Sin batería', 700, 84, '#000');
+  const nombre = s.bancos.length > 1 ? b.nombre : (s.nombre || '');
+  if (cabe(nombre, 500, 50, 38, ancho) > 38) linea(nombre, 500, 50, '#333');
+  else {   // nombre largo: en dos líneas se lee mejor que en una letra diminuta
+    const pal = nombre.split(' ');
+    let k = 1; cx.font = `500 44px ${FUENTE}`;
+    while (k < pal.length - 1 && cx.measureText(pal.slice(0, k + 1).join(' ')).width <= ancho) k++;
+    linea(pal.slice(0, k).join(' '), 500, 44, '#333'); linea(pal.slice(k).join(' '), 500, 44, '#333');
+  }
+  if (b.n_paralelo > 1) linea(`cadena ${p.cadena} · lugar ${p.lugar}`, 500, 46, '#333');
+  if (!bat) linea(p.tag, 500, 40, '#777');
+  let y = (H - lineas.reduce((h, l) => h + l.tam * 1.2, 0)) / 2;
   cx.textAlign = 'left';
-  for (const l of ajustadas) {
-    y += l.tam * 1.0;
-    cx.font = `${l.peso} ${l.tam}px ${FUENTE}`; cx.fillStyle = l.color; cx.fillText(l.t, x0, y);
-    y += l.tam * 0.25;
+  for (const l of lineas) {
+    cx.font = `${l.peso} ${l.tam}px ${FUENTE}`; cx.fillStyle = l.color; cx.fillText(l.t, x0, y + l.tam * 0.95);
+    y += l.tam * 1.2;
   }
   cx.lineWidth = B; cx.strokeStyle = '#000'; marco(); cx.stroke();
   return cv;
 }
 
-/* El rótulo del rack: lo que se lee de lejos es el número de posición. */
-const rotuloPosicion = (p, b, s, total) => el('div', { class: 'bat-rotulo' }, [
-  el('div', { class: 'r-num' }, [el('small', { text: 'POSICIÓN' }), el('b', { text: String(p.orden) }),
-    el('small', { text: `de ${total}` })]),
-  el('div', { class: 'r-tx' }, [
-    el('b', { text: s.tag }),
-    el('span', { text: s.bancos.length > 1 ? b.nombre : (s.nombre || '') }),
-    b.n_paralelo > 1 ? el('span', { text: `cadena ${p.cadena} · lugar ${p.lugar}` }) : null,
-    el('small', { text: p.tag })
-  ])
-]);
+/* El rótulo del rack: lo que se lee de lejos es el número de posición. El QR es el de la
+   batería puesta hoy (BTR-…): al escanearlo se abre su ficha. Pantalla, hoja impresa e imagen
+   copiada son el mismo dibujo, así la proporción (1260 x 450) no cambia aunque cambie el texto. */
+const rotuloPosicion = (...a) => el('div', { class: 'etq-lienzo', title: a[4]?.tag || '' }, [lienzoRotulo(...a)]);
 
 const hojas = (n, porHoja) => { const h = Math.ceil(n / porHoja); return h === 1 ? '1 hoja' : `${h} hojas`; };
 

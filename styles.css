@@ -2007,33 +2007,11 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 .etiqueta.bateria .que{background:#c2410c;color:#fff}
 
-/* etiqueta en dos filas (UPS): franja con el TAG arriba; abajo, QR chico y sus datos */
-.etiqueta.dos-filas{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;overflow:hidden;
-  border:1.5px solid #000;border-radius:6px;background:#fff;color:#000;
-  -webkit-print-color-adjust:exact;print-color-adjust:exact}
-.dos-filas .franja{display:flex;align-items:center;justify-content:space-between;gap:8px;
-  background:#000;color:#fff;padding:0 2.5mm;min-height:8mm}
-.etiqueta.dos-filas .franja strong{font-size:18px;line-height:1.05;font-weight:800;overflow-wrap:anywhere}
-.etiqueta.dos-filas .franja .que{color:#fff;text-align:right}
-.dos-filas .cuerpo{flex:1;display:flex;align-items:center;gap:3mm;padding:2.3mm 2.5mm}
-.etiqueta.dos-filas .qr{flex:0 0 20mm}
-.dos-filas .dato{font-size:11px;line-height:1.2;overflow-wrap:anywhere}
-.dos-filas b.dato{font-size:12.5px}
-.etiqueta.dos-filas .cod{color:#333}
-@media print{.impresion .etiqueta.dos-filas{padding:0;border:1.5px solid #000;background:#fff}}
-
-/* rótulo del rack: lo que se lee de lejos es el número de posición */
+/* rótulo del rack y etiqueta de UPS: un canvas de 1260 x 450 que ocupa el ancho de su columna.
+   En la hoja quedan 3 por fila, de unos 60 x 21 mm. */
 .bat-rotulos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
-.bat-rotulo{display:flex;align-items:stretch;gap:0;border:2px solid #000;border-radius:6px;
-  background:#fff;color:#000;overflow:hidden;break-inside:avoid}
-.bat-rotulo .r-num{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  padding:6px 10px;background:#000;color:#fff;min-width:74px}
-.bat-rotulo .r-num b{font-size:46px;line-height:.95;font-weight:800}
-.bat-rotulo .r-num small{font-size:8px;letter-spacing:.12em;text-transform:uppercase;opacity:.85}
-.bat-rotulo .r-tx{display:flex;flex-direction:column;justify-content:center;gap:1px;padding:6px 10px;min-width:0}
-.bat-rotulo .r-tx b{font-size:15px;line-height:1.1}
-.bat-rotulo .r-tx span{font-size:11px;line-height:1.15;color:#333}
-.bat-rotulo .r-tx small{font-size:9px;color:#777;word-break:break-all}
+.etq-lienzo{line-height:0;border-radius:6px;break-inside:avoid;min-width:0}
+.etq-lienzo canvas{display:block;width:100%;height:auto;aspect-ratio:1260/450}
 @media print{
   .bat-rotulos{grid-template-columns:repeat(3,1fr);gap:4mm}
 }

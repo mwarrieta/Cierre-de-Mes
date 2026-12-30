@@ -135,7 +135,7 @@ const desvEst = xs => {
 };
 
 const GRAVEDAD = { ok: 0, sin_dato: 0, aviso: 1, revisar: 2, falla: 3 };
-const ESTADO_TXT = { ok: 'Bien', aviso: 'Vigilar', falla: 'Reemplazar', revisar: 'Re-medir', sin_dato: 'Sin dato' };
+const ESTADO_TXT = { ok: 'Bien', aviso: 'Con desgaste', falla: 'Mal estado', revisar: 'En revisión', sin_dato: 'Sin dato' };
 const ESTADO_CLASE = { ok: 'ok', aviso: 'warn', falla: 'bad', revisar: 'bad', sin_dato: 'neutro' };
 const peor = (a, b) => (GRAVEDAD[b] > GRAVEDAD[a] ? b : a);
 
@@ -202,7 +202,7 @@ function analizarSesion(filas, banco = {}, condicion = 'desconocida') {
         else if (e === 'aviso') o.nota.r ||= 'Resistencia algo elevada';
         o.motivos.push(e === est ? txt
           : e === 'ok' ? `${txt}, pero ${dec(r)} mΩ está bajo la referencia (${dec(rRef, 0)} mΩ): no se toma como criterio`
-          : `${txt}, pero ${dec(r)} mΩ aún es bajo (reemplazo desde ${dec(3 * rRef, 0)} mΩ): solo se vigila`);
+          : `${txt}, pero ${dec(r)} mΩ aún es bajo (mal estado desde ${dec(3 * rRef, 0)} mΩ): queda como desgaste`);
       };
       if (usaBanco && rMed > 0) {
         o.dev_banco = r / rMed - 1;
@@ -573,7 +573,7 @@ function graficoTendencia(series, { titulo = 'Resistencia interna en el tiempo',
   if (!pts.length) return el('p', { class: 'vacio', text: 'Todavía no hay mediciones para graficar.' });
   const W = ancho, H = alto, ml = 46, mr = 16, mt = 14, mb = 30;
   const t0 = Math.min(...pts.map(p => p.t)), t1 = Math.max(...pts.map(p => p.t));
-  // los valores "re-medir" (mal contacto) aplastan el gráfico: el eje se corta en 3× la mediana
+  // los valores "en revisión" (mal contacto) aplastan el gráfico: el eje se corta en 3× la mediana
   const med = mediana(pts.map(p => p.r));
   let yMax = Math.max(...pts.map(p => p.r).filter(r => r <= med * 3), limite || 0) * 1.12;
   const yMin = 0;
@@ -744,8 +744,8 @@ async function vistaEstado(c) {
   poner(zona,
     el('div', { class: 'kpis seccion' }, [
       kpi(n.equipos, 'equipos'), kpi(n.bat, 'baterías en servicio'),
-      kpi(n.falla, 'con baterías para reemplazar o re-medir', n.falla ? 'alerta' : ''),
-      kpi(n.aviso, 'para vigilar', n.aviso ? 'aviso' : ''),
+      kpi(n.falla, 'con baterías en mal estado o en revisión', n.falla ? 'alerta' : ''),
+      kpi(n.aviso, 'con desgaste', n.aviso ? 'aviso' : ''),
       kpi(n.vencidas, 'mediciones vencidas o pendientes', n.vencidas ? 'aviso' : '')
     ]),
     el('div', { class: 'buscador fila' }, [filtro, selTipo, selEstado]),
@@ -765,7 +765,7 @@ function resumenSistema(s, sesiones) {
     const an = analizarConHistoria(u, b, sesiones);
     estado = peor(estado, an.resumen.estado);
     const cu = an.resumen.cuenta;
-    const partes = [cu.falla && `${cu.falla} para reemplazar`, cu.revisar && `${cu.revisar} para re-medir`, cu.aviso && `${cu.aviso} para vigilar`].filter(Boolean);
+    const partes = [cu.falla && `${cu.falla} en mal estado`, cu.revisar && `${cu.revisar} en revisión`, cu.aviso && `${cu.aviso} con desgaste`].filter(Boolean);
     if (partes.length) detalle = partes.join(' · ');
   }
   return { s, estado: ultima ? estado : 'sin_dato', ultima, ultimaSes, detalle, prox: proximaMedicion(s, ultima) };
@@ -957,8 +957,8 @@ function formBanco(b, { estructuraFija = false } = {}) {
         campo('Resistencia interna de referencia (mΩ)', f.rref, 'Valor nuevo según el fabricante. Si no hay, se usa la primera medición de cada batería'),
         campo('Voltaje de flotación esperado por batería (V)', f.vflot, 'Para revisar el cargador cuando se mide en flotación')]),
       el('div', { class: 'bat-2col' }, [
-        campo('Vigilar desde (+% de resistencia)', f.ua, 'Sobre su línea base o sobre la mediana del banco'),
-        campo('Reemplazar desde (+%)', f.uf, 'Criterio habitual en baterías selladas: 20 % vigilar, 40 % reemplazar')])
+        campo('Con desgaste desde (+% de resistencia)', f.ua, 'Sobre su línea base o sobre la mediana del banco'),
+        campo('Mal estado desde (+%)', f.uf, 'Criterio habitual en baterías selladas: 20 % con desgaste, 40 % mal estado')])
     ]),
     !b ? el('div', { class: 'bat-2col' }, [
       el('label', { class: 'fila' }, [f.crear, el('span', { text: 'Registrar las baterías que están instaladas hoy (los números de serie se completan después)' })]),
@@ -1887,7 +1887,7 @@ async function vistaSesion(c) {
     ];
   });
 
-  const conclusiones = el('textarea', { rows: 4, value: ses.conclusiones || '', placeholder: 'Conclusión y recomendación para el informe. Ej.: Banco en buen estado; repetir medición de la posición 1 por mal contacto.' });
+  const conclusiones = el('textarea', { rows: 4, value: ses.conclusiones || '', placeholder: 'Conclusión para el informe. Ej.: Equipo operativo. Banco en buen estado.' });
   const sugerencia = sugerirConclusion(ctx);
 
   const acciones = el('div', { class: 'fila seccion' }, [
@@ -1936,7 +1936,7 @@ async function vistaSesion(c) {
     el('div', { class: 'bat-dibujo-caja seccion' }, [dibujoBanco(b, an)]),
     el('section', { class: 'seccion' }, [
       el('h2', { text: 'Lecturas' }),
-      el('p', { class: 'ayuda', text: `Δ banco: contra la mediana de esta medición. Δ base: contra la primera medición de esa batería${Number(b.r_ref_mohm) > 0 ? ' (o la referencia del fabricante, ' + n1(b.r_ref_mohm) + ' mΩ)' : ''}. Δ anterior: contra ${anterior ? 'la medición del ' + fFecha(anterior.fecha) : 'la medición anterior (no hay)'}. Vigilar desde +${b.umbral_aviso_pct} %, reemplazar desde +${b.umbral_falla_pct} %.` }),
+      el('p', { class: 'ayuda', text: `Δ banco: contra la mediana de esta medición. Δ base: contra la primera medición de esa batería${Number(b.r_ref_mohm) > 0 ? ' (o la referencia del fabricante, ' + n1(b.r_ref_mohm) + ' mΩ)' : ''}. Δ anterior: contra ${anterior ? 'la medición del ' + fFecha(anterior.fecha) : 'la medición anterior (no hay)'}. Con desgaste desde +${b.umbral_aviso_pct} %, en mal estado desde +${b.umbral_falla_pct} %.` }),
       tabla(['Pos.', 'TAG', 'Batería', 'Lect.', 'mΩ', 'Δ banco', 'Δ base', 'Δ anterior', 'V', '°C', 'Estado'], filas, { etiquetas: true })
     ]),
     ses.observaciones ? el('section', { class: 'seccion' }, [el('h2', { text: 'Observaciones' }), el('p', { text: ses.observaciones })]) : null,
@@ -1976,9 +1976,11 @@ function sugerirConclusion({ an, b, ses, anterior }) {
   const partes = [];
   const r = an.resumen;
   if (ses.condicion === 'desconocida') partes.push('No se registró la condición del banco, por lo que los voltajes no son comparables con otras mediciones.');
-  if (r.cuenta.revisar) partes.push(`Repetir la medición de la(s) posición(es) ${pos('revisar')}: el valor es varias veces el del resto del banco, típico de mal contacto de la punta; si se confirma, la batería tiene una celda abierta y el banco no respalda.`);
-  if (r.cuenta.falla) partes.push(`Reemplazar la(s) batería(s) de la(s) posición(es) ${pos('falla')} (sobre el +${b.umbral_falla_pct} % de resistencia o fuera de rango de voltaje/temperatura).`);
-  if (r.cuenta.aviso) partes.push(`Vigilar la(s) posición(es) ${pos('aviso')}; adelantar la próxima medición.`);
+  // solo describe el estado: qué hacer con las baterías lo decide jefatura
+  const lista = (est, uno, varios) => partes.push(r.cuenta[est] === 1 ? `Batería N° ${pos(est)} ${uno}.` : `Baterías N° ${pos(est)} ${varios}.`);
+  if (r.cuenta.falla) lista('falla', 'en mal estado', 'en mal estado');
+  if (r.cuenta.aviso) lista('aviso', 'con desgaste', 'con desgaste');
+  if (r.cuenta.revisar) lista('revisar', 'en revisión: su lectura es muy distinta al resto', 'en revisión: sus lecturas son muy distintas al resto');
   if (!r.cuenta.falla && !r.cuenta.revisar && !r.cuenta.aviso) partes.push(`Banco en buen estado: resistencias parejas (dispersión ${r.cv === null ? '—' : Math.round(r.cv * 100) + ' %'}) y voltajes dentro de rango.`);
   if (!anterior) partes.push('Es la primera medición registrada de este banco: queda como línea base para las siguientes.');
   if (b.n_paralelo === 1 && (r.cuenta.falla || r.cuenta.revisar)) partes.push('Al ser una sola cadena en serie, una batería mala compromete la autonomía de todo el banco.');
@@ -2165,36 +2167,27 @@ function partesSesion(ctx, imgs, conclusionTxt) {
   const filaAnt = new Map((anAnt?.filas || []).filter(f => f.unidad_id).map(f => [f.unidad_id, f]));
   const c = r.cuenta;
   const aAtender = c.falla + c.revisar;
-  const titulo = aAtender ? `${aAtender} ${aAtender === 1 ? 'batería' : 'baterías'} para reemplazar o re-medir`
-    : c.aviso ? `${c.aviso} ${c.aviso === 1 ? 'batería' : 'baterías'} para vigilar`
+  const bats = n => `${n} ${n === 1 ? 'batería' : 'baterías'}`;
+  const titulo = aAtender ? [c.falla ? `${bats(c.falla)} en mal estado` : null,
+      c.revisar ? `${c.falla ? c.revisar : bats(c.revisar)} en revisión` : null].filter(Boolean).join(' · ')
+    : c.aviso ? `${bats(c.aviso)} con desgaste`
     : 'Banco conforme';
   const detalle = [`${c.ok} de ${r.n + c.sin_dato} bien`, `mediana ${nD(r.rMed, 2)} mΩ`,
     c.sin_dato ? `${c.sin_dato} sin dato` : null].filter(Boolean).join(' · ');
 
   const conFotos = imgs.filter(Boolean).length > 0;
   const pie = el('div', { class: 'pie-informe pie-criterio' }, [
-    el('p', { text: [`${sis.tag} · ${sis.nombre}`, TIPOS[sis.tipo],
-      // el nombre del equipo suele traer ya la ubicación: no se repite
-      sis.ubicacion && !String(sis.nombre || '').toLowerCase().includes(String(sis.ubicacion).toLowerCase()) ? sis.ubicacion : null,
-      [sis.marca, sis.modelo].filter(Boolean).join(' ') || null,
-      sis.n_serie ? `N° de serie ${sis.n_serie}` : null,
-      sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null,
-      sis.v_dc_nominal ? `${n1(sis.v_dc_nominal)} V DC` : null,
-      sis.cargas ? `respalda: ${sis.cargas}` : null,
-      `criticidad ${(CRITICIDAD[sis.criticidad] || '').toLowerCase()}`].filter(Boolean).join(' · ') }),
-    el('p', { text: [`${b.nombre}: ${descripcionBanco(b)} → ${nominalBanco(b)}`, QUIMICAS[b.quimica],
-      [b.marca, b.modelo].filter(Boolean).join(' ') || null].filter(Boolean).join(' · ') }),
     el('p', { text: [
       ses.temp_ambiente !== null ? `T. ambiente ${n1(ses.temp_ambiente)} °C` : null,
       ses.v_banco !== null ? `V del banco ${n1(ses.v_banco)} V` : null,
       ses.i_carga !== null ? `I de carga ${n1(ses.i_carga)} A` : null,
       ses.i_flotacion !== null ? `I de flotación ${n1(ses.i_flotacion)} A` : null].filter(Boolean).join(' · ') }),
-    el('p', { text: `Criterio: cada batería se compara con la mediana del banco y con su propia primera medición${Number(b.r_ref_mohm) > 0 ? ` (o la referencia del fabricante, ${n1(b.r_ref_mohm)} mΩ)` : ''}. Vigilar desde +${b.umbral_aviso_pct} % de resistencia; reemplazar desde +${b.umbral_falla_pct} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo. Medición anterior: ${anterior ? fFechaHora(anterior.fecha) : 'no hay, esta queda como línea base'}. Las columnas Δ base y Δ anterior siguen a cada batería, no a la posición: una batería instalada después de la medición anterior no tiene con qué compararse y aparece como "no estaba".` }),
-    ...(ses.archivos || []).map(a => el('p', { text: `${a.tipo === 'evidencia' ? 'Respaldo adjunto' : 'CSV del tester'}: ${a.nombre}`
-      + (a.descripcion ? ` (${a.descripcion})` : '') + ` · SHA-256 ${a.sha256}` })),
-    el('p', { text: ses.origen === 'csv'
-      ? 'Generado con Volta · Baterías. Los valores son los registrados por el instrumento; el CSV original se conserva sin modificar.'
-      : 'Generado con Volta · Baterías. Las lecturas se cargaron a mano desde el respaldo indicado y se conservan sin modificar.' })
+    el('p', { text: `Criterio de resistencia: con desgaste desde +${b.umbral_aviso_pct} %, en mal estado desde +${b.umbral_falla_pct} %`
+      + `${Number(b.r_ref_mohm) > 0 ? ` sobre la mediana del banco o la referencia de ${n1(b.r_ref_mohm)} mΩ` : ' sobre la mediana del banco o su primera medición'}. `
+      + (anterior ? `Medición anterior: ${fFechaHora(anterior.fecha)}; "no estaba" indica una batería instalada después.` : 'Primera medición registrada de este banco.') }),
+    // la huella completa del archivo queda guardada en la app; aquí basta el comienzo para cotejarlo
+    el('p', { text: [...(ses.archivos || []).map(a => `Respaldo: ${a.nombre}${a.sha256 ? ` (SHA-256 ${String(a.sha256).slice(0, 12)}…)` : ''}`),
+      ses.origen === 'csv' ? null : 'Lecturas ingresadas a mano', 'Generado con Volta'].filter(Boolean).join(' · ') })
   ]);
 
   return [
@@ -2208,6 +2201,15 @@ function partesSesion(ctx, imgs, conclusionTxt) {
       `Instrumento: ${ses.instrumento || 'no registrado'}`,
       `Ingreso: ${ses.origen === 'csv' ? 'CSV del tester' : 'a mano'}`
     ].join('   ·   ') }),
+    // los datos del equipo van siempre, aunque no se incluya el informe de equipo:
+    // este levantamiento tiene que entenderse solo
+    datosInf([['Equipo', `${sis.tag} · ${sis.nombre}`], ['Tipo', TIPOS[sis.tipo]],
+      ['Ubicación', sis.ubicacion], ['Marca / modelo', [sis.marca, sis.modelo].filter(Boolean).join(' ')],
+      ['N° de serie', sis.n_serie], ['Potencia', sis.potencia_kva ? `${n1(sis.potencia_kva)} kVA` : null],
+      ['DC nominal', sis.v_dc_nominal ? `${n1(sis.v_dc_nominal)} V` : null],
+      ['Criticidad', CRITICIDAD[sis.criticidad]], ['Respalda', sis.cargas],
+      ['Banco', `${descripcionBanco(b)} → ${nominalBanco(b)}`],
+      ['Baterías', [[b.marca, b.modelo].filter(Boolean).join(' '), QUIMICAS[b.quimica]].filter(Boolean).join(' · ')]]),
     el('div', { class: 'kpis' }, [
       kpi(`${nD(r.rMed, 2)} mΩ`, 'resistencia mediana'), kpi(`${nD(r.rMin, 2)}–${nD(r.rMax, 2)} mΩ`, 'mínima–máxima'),
       kpi(r.cv === null ? '—' : `${Math.round(r.cv * 100)} %`, 'dispersión'),
@@ -2227,7 +2229,7 @@ function partesSesion(ctx, imgs, conclusionTxt) {
         estadoInf(f.estado), notaCorta(f)];
     }), [4, 5, 6, 7, 8], [['', 4], ['Resistencia interna (mΩ)', 4], ['Voltaje', 1], ['Resultado', 2]]),
     ses.observaciones ? el('div', { class: 'bat-inf-obs' }, [el('h2', { text: 'Observaciones del trabajo' }), el('p', { text: ses.observaciones })]) : null,
-    el('h2', { text: 'Conclusión y recomendación' }),
+    el('h2', { text: 'Conclusión' }),
     el('p', { class: 'bat-inf-concl', text: conclusionTxt || ses.conclusiones || sugerirConclusion(ctx) }),
     el('table', { class: 'bat-firmas' }, [el('tbody', {}, [el('tr', {}, [
       el('td', { html: `${esc(ses.tecnico || '')}<br><small>Realizó</small>` }), el('td', { html: '<br><small>Revisó</small>' })])])]),
@@ -2262,9 +2264,9 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
     peor_ = peor(peor_ === 'sin_dato' ? 'ok' : peor_, analizarConHistoria(u, b, sesiones).resumen.estado);
   }
   const prox = proximaMedicion(sis, ultima);
-  const titulo = peor_ === 'falla' ? 'Hay baterías para reemplazar'
-    : peor_ === 'revisar' ? 'Hay baterías para re-medir'
-    : peor_ === 'aviso' ? 'Hay baterías para vigilar'
+  const titulo = peor_ === 'falla' ? 'Hay baterías en mal estado'
+    : peor_ === 'revisar' ? 'Hay baterías en revisión'
+    : peor_ === 'aviso' ? 'Hay baterías con desgaste'
     : peor_ === 'sin_dato' ? 'Sin mediciones registradas' : 'Equipo conforme';
   const detalle = [ultima ? `última medición ${fFecha(ultima)}` : null,
     `próxima ${prox.txt.toLowerCase()}`, `cada ${sis.frecuencia_dias} días`].filter(Boolean).join(' · ');
@@ -2373,7 +2375,7 @@ async function partesEquipo(sis, sesiones, inst, eventos) {
     tablaInf(['Fecha', 'Tipo', 'Qué pasó'], ev.map(e => [fFecha(e.fecha), EVENTOS[e.tipo] || e.tipo, e.descripcion])));
 
   p2.push(el('div', { class: 'pie-informe pie-criterio' }, [
-    el('p', { text: `Criterio: cada batería se compara con la mediana de su banco y con su propia primera medición. Vigilar desde +${sis.bancos[0]?.umbral_aviso_pct ?? 20} % de resistencia; reemplazar desde +${sis.bancos[0]?.umbral_falla_pct ?? 40} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo.` }),
+    el('p', { text: `Criterio: cada batería se compara con la mediana de su banco y con su propia primera medición. Con desgaste desde +${sis.bancos[0]?.umbral_aviso_pct ?? 20} % de resistencia; en mal estado desde +${sis.bancos[0]?.umbral_falla_pct ?? 40} %. El voltaje solo se usa como criterio con el banco en flotación estabilizada o en reposo.` }),
     el('p', { text: 'Generado con Volta · Baterías. El detalle batería por batería de cada fecha está en el informe de levantamiento de esa visita y en la exportación CSV.' })
   ]));
 
@@ -2390,8 +2392,8 @@ function informeFlota(filas, filtroTxt = '') {
   A.imprimirHoja(el('div', { class: 'hoja-informe bat-informe' }, [
     cabecera('Estado general de baterías y respaldo', `${filas.length} equipos${filtroTxt ? ' — filtro: ' + filtroTxt : ''}`),
     el('div', { class: 'kpis' }, [
-      kpi(filas.filter(x => GRAVEDAD[x.estado] >= 2).length, 'con baterías para reemplazar o re-medir'),
-      kpi(filas.filter(x => x.estado === 'aviso').length, 'para vigilar'),
+      kpi(filas.filter(x => GRAVEDAD[x.estado] >= 2).length, 'con baterías en mal estado o en revisión'),
+      kpi(filas.filter(x => x.estado === 'aviso').length, 'con desgaste'),
       kpi(filas.filter(x => x.estado === 'ok').length, 'en buen estado'),
       kpi(filas.filter(x => x.prox.vencida).length, 'medición vencida o pendiente')
     ]),
@@ -2755,7 +2757,7 @@ async function vistaInformes(c) {
     ]),
     el('section', { class: 'seccion' }, [
       el('h2', { text: 'Estado general de todos los equipos' }),
-      el('p', { class: 'ayuda', text: 'Una hoja con el estado de cada equipo: cuáles tienen baterías para vigilar o reemplazar y cuáles tienen la medición vencida.' }),
+      el('p', { class: 'ayuda', text: 'Una hoja con el estado de cada equipo: cuáles tienen baterías con desgaste o en mal estado y cuáles tienen la medición vencida.' }),
       el('button', { class: 'btn', text: 'Generar informe de estado general', disabled: !filas.length || null, onclick: () => informeFlota(filas) })
     ]));
   if (filas.length) pintarLev();

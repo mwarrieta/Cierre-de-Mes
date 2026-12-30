@@ -385,6 +385,11 @@ const pill = (estado, txt) => el('span', { class: 'pill ' + (ESTADO_CLASE[estado
 const aFecha = v => new Date(String(v).length === 10 ? v + 'T12:00:00' : v);
 // Un control de pantalla da hora local o solo el día; a la base va siempre ISO.
 const aMomentoISO = v => (v ? new Date(String(v).length === 10 ? v + 'T00:00:00' : v) : new Date()).toISOString();
+// Ayuda del campo fecha y hora en reemplazar, instalar y retirar.
+const AYUDA = 'Con hora: lo medido antes queda con la batería que sale y lo medido después, con la que entra.';
+// Una instalación con fecha futura bloquea los reemplazos y deja las mediciones sin batería.
+const esFutura = v => { if (!v || new Date(aMomentoISO(v)) <= new Date()) return false;
+  toast('Esa fecha todavía no llega: revisa el día, el mes y el año', true); return true; };
 const ahoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const lapsoTxt = dias => {
   if (dias < 1) return 'hoy';
@@ -957,6 +962,7 @@ function formBanco(b, { estructuraFija = false } = {}) {
       if (ns < 1 || np < 1) { toast('Indica cuántas baterías en serie y cuántas cadenas', true); return null; }
       if (ns * np > 400) { toast('Más de 400 baterías en un banco: revisa los números', true); return null; }
       const ua = aNum(f.ua.value) ?? 20, uf = aNum(f.uf.value) ?? 40;
+      if (!b && f.crear.checked && esFutura(f.desde.value)) return null;
       if (uf <= ua) { toast('El umbral de reemplazo debe ser mayor que el de vigilancia', true); return null; }
       return {
         banco: { nombre: f.nombre.value.trim() || 'Banco 1', n_serie: ns, n_paralelo: np, v_unidad: aNum(f.v.value) ?? 12,
@@ -983,7 +989,10 @@ function editarBanco(b, sis, conMediciones) {
         if (r.error) throw r.error;
       }
       cerrarModal(); toast('Banco guardado'); abrirSistema(sis.id);
-    } catch (e) { btn.disabled = false; toast('No se pudo guardar: ' + e.message, true); }
+    } catch (e) { btn.disabled = false; return toast('No se pudo guardar: ' + e.message, true); }
+    // Al agrandar el banco se crean las posiciones, pero vacías: sin batería registrada no hay
+    // QR en el rótulo ni historia. Se ofrece registrarlas al tiro, que es lo que casi siempre falta.
+    if (b && d.banco.n_serie * d.banco.n_paralelo > b.posiciones.length) completarBanco(sis.id, b.id);
   } });
   modal(b ? `Banco · ${sis.tag}` : `Banco nuevo · ${sis.tag}`, [fb.nodo, btn]);
 }
@@ -1188,12 +1197,26 @@ async function reemplazar(sis, b, p, inst) {
 
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Registrar reemplazo', onclick: async () => {
     if (origen.value === 'taller' && !selU.value) return toast('Elige la batería que entra', true);
+    if (esFutura(fecha.value)) return;
+    if (inst && new Date(aMomentoISO(fecha.value)) < new Date(inst.desde))
+      return toast(`La batería que sale figura instalada el ${fFechaHora(inst.desde)}: el cambio no puede ser anterior`, true);
     btn.disabled = true;
+    const fallar = m => { btn.disabled = false; toast('No se pudo registrar: ' + m, true); };
+    let unidad = Number(selU.value);
+    if (origen.value === 'nueva') {
+      // Se crea con el siguiente código libre: el contador de la base no conoce los códigos
+      // que se cargaron a mano y puede repetir uno.
+      const { data: ya, error } = await q('unidades').select('tag');
+      if (error) return fallar(error.message);
+      const { n_serie, ...datos } = fu.leer();
+      const c = await rpc('crear_unidades', { p_tags: [sugerirTagUnidad(ya.map(x => x.tag))], p_series: n_serie ? [n_serie] : null, p_n: 1,
+        p: { ...datos, ingreso: String(fecha.value).slice(0, 10) || hoyISO(), ubicacion: null, notas: null } });
+      if (c.error) return fallar(c.error.message);
+      unidad = (c.data || []).map(x => typeof x === 'object' ? x.crear_unidades : x)[0];
+    }
     const r = await rpc('instalar', { p_posicion: p.id, p_fecha: aMomentoISO(fecha.value),
-      p_motivo: motivo.value.trim() || null, p_destino: destino.value,
-      p_unidad: origen.value === 'taller' ? Number(selU.value) : null,
-      p_nueva: origen.value === 'nueva' ? fu.leer() : null });
-    if (r.error) { btn.disabled = false; return toast('No se pudo registrar: ' + r.error.message, true); }
+      p_motivo: motivo.value.trim() || null, p_destino: destino.value, p_unidad: unidad });
+    if (r.error) return fallar(r.error.message + (origen.value === 'nueva' ? ' La batería nueva quedó creada en el taller: elígela desde ahí.' : ''));
     cerrarModal(); toast('Reemplazo registrado'); abrirSistema(sis.id);
   } });
   modal(`Reemplazar posición ${p.orden} · ${p.tag}`, [
@@ -1207,6 +1230,15 @@ async function reemplazar(sis, b, p, inst) {
     el('h3', { text: 'Batería que entra', style: 'margin-top:14px' }),
     campo('De dónde sale', origen), zonaOrigen, btn
   ], { completo: true });
+}
+
+/* Abre "registrar las baterías" con los datos recién leídos de la base. */
+async function completarBanco(sistemaId, bancoId) {
+  try {
+    const { sis, inst } = await cargarFicha(sistemaId);
+    const b = sis.bancos.find(x => x.id === bancoId);
+    if (b) await poblarBanco(sis, b, inst);
+  } catch (e) { toast('No se pudieron cargar las posiciones: ' + e.message, true); }
 }
 
 /* Registra de una vez las baterías que ya están puestas en las posiciones
@@ -1245,6 +1277,7 @@ async function poblarBanco(sis, b, inst) {
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: rotulo, onclick: async () => {
     const tags = tagsCorrelativos(tag0.value, vacias.length);
     if (!tags) return toast('Revisa el código inicial', true);
+    if (esFutura(fecha.value)) return;
     const f = fecha.value || hoyISO();
     const lista = series.value.split(/\r?\n/).map(x => x.trim());
     const base = fu.leer();
@@ -1329,6 +1362,7 @@ async function reemplazarTodo(sis, b) {
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: rotulo, onclick: async () => {
     const tags = tagsCorrelativos(tag0.value, n);
     if (!tags) return toast('Revisa el código inicial', true);
+    if (esFutura(fecha.value)) return;
     const f = aMomentoISO(fecha.value);
     const base = fu.leer();
     if (!confirm(`Se retiran las ${n} baterías actuales el ${fFechaHora(f)} y se instalan las nuevas. ¿Seguir?`)) return;
@@ -3250,6 +3284,7 @@ async function instalarUnidad(u) {
   await pintarPos();
 
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Instalar', onclick: async () => {
+    if (esFutura(fecha.value)) return;
     btn.disabled = true;
     const r = await rpc('instalar', { p_posicion: Number(selP.value), p_unidad: u.id, p_fecha: aMomentoISO(fecha.value),
       p_motivo: motivo.value.trim() || null, p_destino: destino.value });
@@ -3270,6 +3305,7 @@ function retirarPosicion(posicionId, u, alTerminar) {
   const motivo = el('input', { placeholder: 'Ej.: para prueba en taller, resistencia alta…' });
   const destino = selectDe({ taller: 'Vuelve al taller', baja: 'Se da de baja' }, 'taller');
   const btn = el('button', { class: 'btn guardar grande', style: 'margin-top:16px', text: 'Retirar', onclick: async () => {
+    if (esFutura(fecha.value)) return;
     btn.disabled = true;
     const r = await rpc('retirar', { p_posicion: posicionId, p_fecha: aMomentoISO(fecha.value),
       p_motivo: motivo.value.trim() || null, p_destino: destino.value });
@@ -3369,7 +3405,11 @@ async function vistaEtiquetasBat(c) {
     const busq = A.buscarEn(todos, x => [s.tag, s.nombre, x.b.nombre, x.p.tag, 'posicion', String(x.p.orden),
       x.b.n_paralelo > 1 ? `cadena ${x.p.cadena} lugar ${x.p.lugar}` : '', batEnPos.get(x.p.id)?.tag], consulta);
     const nums = busq.lista;
+    const faltan = s.bancos.map(b => ({ b, n: b.posiciones.filter(p => !batEnPos.has(p.id)).length })).filter(x => x.n);
     poner(prevPos,
+      ...faltan.map(({ b, n }) => el('div', { class: 'banda warn' }, [
+        el('span', { text: `${s.bancos.length > 1 ? b.nombre + ': ' : ''}${n === 1 ? '1 posición no tiene' : n + ' posiciones no tienen'} batería registrada, así que su rótulo sale sin QR. ` }),
+        acceso.editar ? el('button', { class: 'btn chico', text: n === 1 ? 'Registrar la batería' : 'Registrar las baterías', onclick: () => completarBanco(s.id, b.id) }) : null])),
       busq.activa && busq.aprox
         ? el('p', { class: 'banda warn', text: nums.length ? `Nada coincide exacto con «${consulta}». Estos se parecen:` : `Nada coincide con «${consulta}», ni parecido.` })
         : null,

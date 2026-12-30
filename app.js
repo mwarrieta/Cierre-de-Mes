@@ -9334,6 +9334,7 @@ function anularRecarga(r) {
      CM-E-<id>  · equipo / medidor   (etiqueta pegada en el instrumento)
      BTR-<id>   · batería            (etiqueta pegada en la batería, módulo Baterías)
                   (las primeras etiquetas llevaban CM-B-<id>: se siguen leyendo igual)
+     SIS-<id>   · UPS u otro equipo con banco (etiqueta pegada en el gabinete, módulo Baterías)
    El prefijo de un tipo de activo NO lleva el nombre de la app: las etiquetas viven años
    pegadas y el nombre de la app puede cambiar (ya pasó: de Cierre de Mes a Volta).
    Se escanean por separado: primero dónde estoy, después con qué mido.
@@ -9350,6 +9351,8 @@ function leerCodigo(txt) {
   const t = String(txt).trim().toUpperCase();
   const b = t.match(/(?:BTR|CM-B)-(\d+)/);              // BTR-13 · y el antiguo CM-B-13
   if (b) return { clase: 'bateria', id: Number(b[1]) };
+  const s = t.match(/\bSIS-(\d+)/);                       // SIS-4 · una UPS
+  if (s) return { clase: 'sistema', id: Number(s[1]) };
   const m = t.match(/CM-([PE])-(\d+)/);
   if (!m) return null;
   return { clase: { P: 'punto', E: 'equipo' }[m[1]], id: Number(m[2]) };
@@ -9462,8 +9465,9 @@ function escanear(titulo = 'Escanear código') {
 // Del código al punto: acepta el del punto y el del medidor.
 function resolverCodigo(codigo) {
   const c = leerCodigo(codigo);
-  if (!c) return { error: 'Ese código no es de Volta. Los nuestros empiezan por CM-P-, CM-E- o BTR-.' };
+  if (!c) return { error: 'Ese código no es de Volta. Los nuestros empiezan por CM-P-, CM-E-, BTR- o SIS-.' };
   if (c.clase === 'bateria') return { error: 'Ese es el código de una batería; se escanea desde el módulo Baterías.' };
+  if (c.clase === 'sistema') return { error: 'Ese es el código de una UPS; se escanea desde el módulo Baterías.' };
 
   if (c.clase === 'punto') {
     const vs = S.catalogo.variables.filter(v => v.punto.id === c.id);
@@ -9482,6 +9486,7 @@ async function escanearYAbrir() {
   if (!txt) return;
   const c = leerCodigo(txt);
   if (c?.clase === 'bateria') return window.BAT?.abrirCodigo(c.id);
+  if (c?.clase === 'sistema') return window.BAT?.abrirCodigoSistema(c.id);
   const r = resolverCodigo(txt);
   if (r.error) return toast(r.error, true);
   // La captura es del punto completo: ya no hay que elegir variable.
@@ -9505,6 +9510,8 @@ async function verificarMedidor(v, zona) {
     return decir(el('p', { class: 'banda warn', text:
       'Ese es el código del punto, no el del medidor. El del medidor va pegado en el instrumento y empieza por CM-E-.' }));
   }
+  // Una batería o una UPS también tienen número: sin esto se tomaría por el medidor de ese número.
+  if (c.clase !== 'equipo') return toast('Ese código es de una batería o una UPS, no de un medidor. El del medidor empieza por CM-E-.', true);
   const instalado = v.punto.equipo?.equipo_id || null;
   if (instalado && instalado === c.id) {
     return decir(el('p', { class: 'banda ok', text:
@@ -9820,7 +9827,43 @@ function acomodarTexto(cx, texto, ancho, maxLineas, desde, hasta) {
   return { tam: hasta, lineas: [texto] };
 }
 
+// La etiqueta en dos filas (UPS): franja con el TAG arriba, QR chico con sus datos abajo.
+// Mismo diseño que dibujarEtiqueta, en las proporciones de la impresa (60 x 33 mm).
+function lienzoDosFilas(e) {
+  const A = 1080, AL = 594, FR = 150, M = 44, QR = 360;
+  const FUENTE = 'system-ui, "Segoe UI", Arial, sans-serif';
+  const cv = document.createElement('canvas');
+  cv.width = A; cv.height = AL;
+  const cx = cv.getContext('2d');
+  const achicar = (t, peso, tam, ancho, fuente = FUENTE) => {
+    do { cx.font = `${peso} ${tam}px ${fuente}`; } while (cx.measureText(t).width > ancho && (tam -= 2) > 20);
+  };
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, A, AL);
+  cx.fillStyle = '#000'; cx.fillRect(0, 0, A, FR);
+  cx.fillStyle = '#fff'; cx.textBaseline = 'middle';
+  cx.font = `700 34px ${FUENTE}`;
+  const anchoQue = Math.min(cx.measureText(e.que).width, 380);
+  cx.textAlign = 'right'; cx.fillText(e.que, A - M, FR / 2, 380);
+  cx.textAlign = 'left'; achicar(e.titulo, 800, 92, A - M * 3 - anchoQue); cx.fillText(e.titulo, M, FR / 2 + 4);
+
+  // El lienzo del QR trae 4 módulos de margen blanco: se recorta para alinearlo con la franja.
+  const qr = lienzoQR(e.codigo, 720), n = qrcode(0, 'M'); n.addData(e.codigo); n.make();
+  const mod = qr.width / (n.getModuleCount() + 8), y0 = FR + (AL - FR - QR) / 2;
+  cx.imageSmoothingEnabled = false;
+  cx.drawImage(qr, mod * 4, mod * 4, qr.width - mod * 8, qr.height - mod * 8, M, y0, QR, QR);
+
+  const x = M + QR + 48, ancho = A - x - M, paso = Math.min(92, QR / (e.datos.length + 1));
+  let y = FR + (AL - FR - paso * (e.datos.length + 1)) / 2 + paso / 2;
+  cx.fillStyle = '#000';
+  for (const [i, d] of e.datos.entries()) { achicar(d, i ? 500 : 700, i ? 48 : 56, ancho); cx.fillText(d, x, y); y += paso; }
+  achicar(e.codigo, 600, 42, ancho, 'ui-monospace, Consolas, "Courier New", monospace');
+  cx.fillStyle = '#333'; cx.fillText(e.codigo, x, y);
+  cx.lineWidth = 4; cx.strokeStyle = '#000'; cx.strokeRect(2, 2, A - 4, AL - 4);
+  return cv;
+}
+
 function lienzoEtiqueta(e) {
+  if (e.datos) return lienzoDosFilas(e);
   const A = 1080, AL = 420, M = 30;
   const qr = lienzoQR(e.codigo, 360);
   const cv = document.createElement('canvas');
@@ -9878,9 +9921,9 @@ async function descargarQR(etiquetas, boton) {
       if (i % 8 === 0) await new Promise(r => setTimeout(r));   // no congelar la pantalla
     }
     zip.file('leeme.txt', (etiquetas[0]?.leeme || '') +
-      'etiquetas/  · la etiqueta lista para pegar: QR + nombre + código (1080 x 420 px)\n' +
+      'etiquetas/  · la etiqueta lista para pegar: QR + nombre + código (1080 x ' + (etiquetas[0]?.datos ? 594 : 420) + ' px)\n' +
       'solo-qr/    · el QR solo, para plantillas que ya traen el texto\n\n' +
-      'Imprime el QR a 2,5 cm de lado o más; por debajo de eso la cámara del celular sufre.\n' +
+      'Imprime el QR a ' + (etiquetas[0]?.datos ? '2' : '2,5') + ' cm de lado o más; por debajo de eso la cámara del celular sufre.\n' +
       'La etiqueta del punto no nombra al medidor y la del medidor no nombra al punto:\n' +
       'los equipos se cambian y la etiqueta quedaría mintiendo.\n');
     paso('Comprimiendo…');
@@ -9897,6 +9940,14 @@ function dibujarEtiqueta(e) {
   const q = qrcode(0, 'M');
   q.addData(e.codigo);
   q.make();
+  if (e.datos) return el('div', { class: 'etiqueta dos-filas ' + e.clase }, [
+    el('div', { class: 'franja' }, [el('strong', { text: e.titulo }), el('span', { class: 'que', text: e.que })]),
+    el('div', { class: 'cuerpo' }, [
+      el('div', { class: 'qr', html: q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }) }),
+      el('div', { class: 'txt' }, [...e.datos.map((d, i) => el(i ? 'span' : 'b', { class: 'dato', text: d })),
+        el('span', { class: 'cod', text: e.codigo })])
+    ])
+  ]);
   return el('div', { class: 'etiqueta ' + e.clase }, [
     el('div', { class: 'qr', html: q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }) }),
     el('div', { class: 'txt' }, [

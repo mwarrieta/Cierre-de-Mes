@@ -1039,7 +1039,8 @@ async function vistaFicha(c) {
       finally { btnInfEq.disabled = false; btnInfEq.textContent = 'Informe del equipo'; }
     } }); return btnInfEq; })(),
     el('button', { class: 'btn chico', text: 'Exportar lecturas (CSV)', onclick: () => exportarLecturas(sis, sesiones) }),
-    el('button', { class: 'btn chico', text: 'Escanear una batería', onclick: escanearBateria })
+    el('button', { class: 'btn chico', text: 'Escanear una batería', onclick: escanearBateria }),
+    el('button', { class: 'btn chico', text: 'Etiqueta QR', onclick: () => modalEtiquetas([etiquetaDeSistema(sis)], sis.tag, 'Se pega en el gabinete del equipo. Imprímela con el QR a 2 cm de lado o más') })
   ]);
 
   const bloques = [];
@@ -3028,13 +3029,15 @@ async function altaUnidades() {
 function abrirUnidad(id) { st.unidadId = id; ir('bat_unidad'); }
 /* El QR de la batería se lee desde acá: el de Terreno es para puntos y medidores. */
 async function escanearBateria() {
-  const txt = await A.escanear('Escanear una batería');
+  const txt = await A.escanear('Escanear una batería o una UPS');
   if (!txt) return;
+  const s = String(txt).trim().toUpperCase().match(/\bSIS-(\d+)/);
+  if (s) return abrirCodigoSistema(Number(s[1]));
   const m = String(txt).trim().toUpperCase().match(/(?:BTR|CM-B)-(\d+)/);
   if (!m) {
     return toast(/CM-[PE]-/.test(String(txt).toUpperCase())
       ? 'Ese es el código de un punto o un medidor de lecturas, no de una batería.'
-      : 'Ese código no es de una batería. Los nuestros empiezan por BTR-.', true);
+      : 'Ese código no es de una batería. Los nuestros empiezan por BTR- (batería) o SIS- (UPS).', true);
   }
   abrirCodigo(Number(m[1]));
 }
@@ -3045,6 +3048,14 @@ async function abrirCodigo(id) {
   if (error) return toast(error.message, true);
   if (!data) return toast(`No existe la batería ${codigoUnidad(id)}. ¿La etiqueta es de otro sistema?`, true);
   abrirUnidad(id);
+}
+
+async function abrirCodigoSistema(id) {
+  if (!acceso.ver) return toast('No tienes acceso al módulo Baterías y UPS', true);
+  const { data, error } = await q('sistemas').select('id').eq('id', id).maybeSingle();
+  if (error) return toast(error.message, true);
+  if (!data) return toast(`No existe el equipo ${codigoSistema(id)}. ¿La etiqueta es de otro sistema?`, true);
+  abrirSistema(id);
 }
 
 async function vistaUnidad(c) {
@@ -3297,8 +3308,9 @@ function retirarPosicion(posicionId, u, alTerminar) {
 
 /* ===================================================================
    12c · ETIQUETAS
-   Dos cosas distintas y por eso dos etiquetas, igual que el punto y el
+   Tres cosas distintas y por eso tres etiquetas, igual que el punto y el
    medidor de Cierre de Mes:
+     · la UPS (o el equipo que sea) lleva su QR (SIS-…) pegado en el gabinete;
      · la BATERÍA lleva su QR (BTR-…) pegado encima y se lo lleva puesto
        al taller, a otro equipo o a la chatarra;
      · la POSICIÓN lleva solo su número, pegado en el rack. No se mueve
@@ -3316,12 +3328,29 @@ const etiquetaDeUnidad = u => ({
         u.n_serie ? 'serie ' + u.n_serie : null].filter(Boolean).join(' · ') || 'Batería'
 });
 
+/* La UPS: el código sale del id y no del TAG, porque el TAG se puede corregir y el QR ya
+   está pegado. No lleva la ubicación ni el nombre (que suele ser el lugar: "Sala de control"):
+   si el equipo se mueve, la etiqueta quedaría mintiendo. */
+const codigoSistema = id => 'SIS-' + id;
+const LEEME_SIS =
+  'El QR de cada equipo (SIS-…) se pega en el gabinete de la UPS, a la vista.\n' +
+  'Escanéalo desde la app para abrir su ficha: baterías, mediciones e historial.\n\n';
+const etiquetaDeSistema = s => ({
+  codigo: codigoSistema(s.id), titulo: s.tag, clase: 'sistema', que: (s.tipo === 'otro' ? 'Equipo' : TIPOS[s.tipo] || 'Equipo').toUpperCase(),
+  carpeta: 'equipos', zip: 'QR_UPS', leeme: LEEME_SIS,
+  datos: [[s.marca, s.modelo].filter(Boolean).join(' '), s.potencia_kva ? `${n1(s.potencia_kva)} kVA` : null,
+          s.n_serie ? 'Serie ' + s.n_serie : null].filter(Boolean)
+});
+
 async function etiquetasDe(ids) {
   const { data, error } = await q('v_unidades').select('*').in('id', ids).order('tag');
   if (error) return toast(error.message, true);
-  const etq = (data || []).map(etiquetaDeUnidad);
-  modal(etq.length === 1 ? `Etiqueta de ${data[0].tag}` : `${etq.length} etiquetas`, [
-    el('p', { class: 'ayuda', text: 'Se pega en la batería. Imprímela a 2,5 cm de lado o más y protégela con cinta transparente.' }),
+  modalEtiquetas((data || []).map(etiquetaDeUnidad), data?.[0]?.tag, 'Se pega en la batería. Imprímela a 2,5 cm de lado o más');
+}
+
+function modalEtiquetas(etq, tag, donde) {
+  modal(etq.length === 1 ? `Etiqueta de ${tag}` : `${etq.length} etiquetas`, [
+    el('p', { class: 'ayuda', text: donde + ' y protégela con cinta transparente.' }),
     el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen. Mayús + clic copia solo el QR.' }),
     el('div', { class: 'etiquetas vista-previa' }, etq.map(A.etiquetaCopiable)),
     el('div', { class: 'fila', style: 'margin-top:14px' }, [
@@ -3406,8 +3435,39 @@ async function vistaEtiquetasBat(c) {
   };
   selEst.addEventListener('change', pintarBat);
 
+  // ---- pestaña 3: los QR de las UPS
+  const activos = sistemas.filter(s => s.activo !== false);
+  const tiposHay = Object.keys(TIPOS).filter(t => activos.some(s => s.tipo === t));
+  const selTipo = selectDe({ todos: 'Todos los equipos', ...Object.fromEntries(tiposHay.map(t => [t, TIPOS[t]])) }, tiposHay.includes('ups') ? 'ups' : 'todos');
+  const prevSis = el('div');
+  const buscaSis = A.crearBuscador(() => pintarSis(), 'Buscar: UPS-001, nombre, marca, ubicación…');
+  const pintarSis = () => {
+    const base = activos.filter(s => selTipo.value === 'todos' || s.tipo === selTipo.value);
+    const consulta = buscaSis.valor().trim();
+    const busq = A.buscarEn(base, s => [s.tag, codigoSistema(s.id), s.nombre, TIPOS[s.tipo], s.marca, s.modelo, s.n_serie, s.ubicacion], consulta);
+    const etq = busq.lista.map(etiquetaDeSistema);
+    poner(prevSis,
+      busq.activa && busq.aprox
+        ? el('p', { class: 'banda warn', text: etq.length ? `Nada coincide exacto con «${consulta}». Estos se parecen:` : `Nada coincide con «${consulta}», ni parecido.` })
+        : null,
+      el('div', { class: 'fila' }, [
+        el('div', { class: 'bat-campo-corto' }, [campo('Cuáles', selTipo)]),
+        el('button', { class: 'btn primario', style: 'align-self:flex-end', disabled: !etq.length || null,
+          text: 'Imprimir', onclick: () => A.imprimirEtiquetas(etq) }),
+        el('button', { class: 'btn', style: 'align-self:flex-end', disabled: !etq.length || null,
+          text: 'Descargar como imágenes', onclick: e => A.descargarQR(etq, e.target) })
+      ]),
+      el('p', { class: 'ayuda', id: 'qr-paso' }),
+      el('p', { class: 'ayuda', text: etq.length
+        ? `${etq.length} etiqueta${etq.length === 1 ? '' : 's'}${busq.activa ? ' (las de la búsqueda; imprimir y descargar usan estas)' : ''} · entran unas 21 por hoja A4: ${hojas(etq.length, 21)}.`
+        : 'Ningún equipo con ese filtro.' }),
+      etq.length ? el('p', { class: 'ayuda', text: 'Clic en una etiqueta para copiar su imagen y pegarla en tu plantilla. Con Mayús + clic se copia solo el QR.' }) : null,
+      el('div', { class: 'etiquetas vista-previa' }, etq.map(A.etiquetaCopiable)));
+  };
+  selTipo.addEventListener('change', pintarSis);
+
   const pintar = () => {
-    poner(cual, ...[['rack', 'Números para el rack'], ['bat', 'QR de las baterías']].map(([k, txt]) =>
+    poner(cual, ...[['rack', 'Números para el rack'], ['bat', 'QR de las baterías'], ['sis', 'QR de las UPS']].map(([k, txt]) =>
       el('button', { type: 'button', class: 'bat-tab' + (tab === k ? ' sel' : ''), text: txt,
         onclick: () => { tab = k; pintar(); } })));
     if (tab === 'rack') {
@@ -3416,6 +3476,11 @@ async function vistaEtiquetasBat(c) {
         conBanco.length ? el('div', { class: 'bat-campo-corto' }, [campo('Equipo', selSis)]) : null,
         conBanco.length ? campo('Buscar posición o batería', buscaRack.caja) : null, prevPos);
       pintarRack();
+    } else if (tab === 'sis') {
+      poner(panel,
+        el('p', { class: 'ayuda', text: 'Una por equipo, para pegar en el gabinete. Al escanearla desde la app se abre su ficha, con sus baterías, mediciones e historial. No dice el nombre ni la ubicación, porque si el equipo se mueve la etiqueta quedaría mintiendo.' }),
+        campo('Buscar un equipo', buscaSis.caja), prevSis);
+      pintarSis();
     } else {
       poner(panel,
         el('p', { class: 'ayuda', text: 'Una por batería, con su código. Se pega apenas llega al taller y la acompaña toda su vida: al rack, a otro equipo o a la baja. Escanéala desde Inventario para ver su historia.' }),
@@ -3515,7 +3580,7 @@ window.BAT = {
     bat_unidades: vistaUnidades, bat_unidad: vistaUnidad,
     bat_informes: vistaInformes, bat_etiquetas: vistaEtiquetasBat, bat_respaldo: vistaRespaldo,
     bat_accesos: vistaAccesos },
-  abrirCodigo,
+  abrirCodigo, abrirCodigoSistema,
   // para pruebas
   _logica: { leerCSVFluke, analizarSesion, tendencia }
 };

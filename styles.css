@@ -2007,6 +2007,21 @@ tr.fila-rev .rev-cont strong{color:var(--acento-ink)}
 input.malo,select.malo{border-color:var(--bad);background:var(--bad-bg)}
 .etiqueta.bateria .que{background:#c2410c;color:#fff}
 
+/* etiqueta en dos filas (UPS): franja con el TAG arriba; abajo, QR chico y sus datos */
+.etiqueta.dos-filas{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;overflow:hidden;
+  border:1.5px solid #000;border-radius:6px;background:#fff;color:#000;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.dos-filas .franja{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  background:#000;color:#fff;padding:0 2.5mm;min-height:8mm}
+.etiqueta.dos-filas .franja strong{font-size:18px;line-height:1.05;font-weight:800;overflow-wrap:anywhere}
+.etiqueta.dos-filas .franja .que{color:#fff;text-align:right}
+.dos-filas .cuerpo{flex:1;display:flex;align-items:center;gap:3mm;padding:2.3mm 2.5mm}
+.etiqueta.dos-filas .qr{flex:0 0 20mm}
+.dos-filas .dato{font-size:11px;line-height:1.2;overflow-wrap:anywhere}
+.dos-filas b.dato{font-size:12.5px}
+.etiqueta.dos-filas .cod{color:#333}
+@media print{.impresion .etiqueta.dos-filas{padding:0;border:1.5px solid #000;background:#fff}}
+
 /* rótulo del rack: lo que se lee de lejos es el número de posición */
 .bat-rotulos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .bat-rotulo{display:flex;align-items:stretch;gap:0;border:2px solid #000;border-radius:6px;

@@ -8243,6 +8243,7 @@ async function vistaGeneradores(c) {
         el('div', { class: 'gen-acc' }, [
           el('button', { class: 'btn-texto chico', text: 'Registrar', title: 'Ingreso, traslado o devolución', onclick: () => movimientoGenerador(g) }),
           el('button', { class: 'btn-texto chico', text: 'Historial', onclick: () => historialGenerador(g) }),
+          fuera(g) ? null : el('button', { class: 'btn-texto chico', text: 'QR', title: 'Etiqueta QR del equipo', onclick: () => abrirEtiquetaGenerador(g) }),
           puedeAdmin ? el('button', { class: 'btn-texto chico', text: 'Editar', onclick: () => editarGenerador(g) }) : null])]),
       g.propiedad === 'Arriendo' ? `Arriendo · ${g.proveedor || '—'}` : (g.proveedor || 'Propio'), g.modelo || '—',
       num(g.potencia_nominal_kw), pillEstadoGen(g.estado), g.ubicacion || '—',
@@ -8516,6 +8517,7 @@ async function fichaGenerador(g) {
       { num: [2, 3, 4, 5, 6, 7, 8, 9] }),
     el('div', { class: 'fila', style: 'margin-top:12px' }, [
       el('button', { class: 'btn chico', text: 'PDF de la ficha', onclick: () => imprimirFichaGenerador(g, filas, ingreso, devol, autor) }),
+      g.activo === false ? null : el('button', { class: 'btn chico', text: 'Etiqueta QR', onclick: () => abrirEtiquetaGenerador(g) }),
       el('button', { class: 'btn chico', text: 'Registrar ingreso / devolución', onclick: () => movimientoGenerador(g) }),
       ['admin', 'supervisor', 'casa_fuerza'].includes(S.usuario.rol)
         ? el('button', { class: 'btn chico', text: 'Editar datos', onclick: () => editarGenerador(g) }) : null,
@@ -9506,6 +9508,13 @@ async function verificarMedidor(v, zona) {
   if (!txt) return;
   const c = leerCodigo(txt);
   if (!c) return toast('Ese código no es de Volta.', true);
+  // En un generador la etiqueta del equipo es la del punto: si es la suya, está verificado.
+  if (c.clase === 'punto' && generadorDe(v.punto.id)) {
+    return decir(c.id === v.punto.id
+      ? el('p', { class: 'banda ok', text: `Generador correcto: ${v.punto.nombre}.` })
+      : el('p', { class: 'banda bad', text: `Escaneaste ${codigoPunto(c.id)}, que no es este generador (${v.punto.nombre}). ` +
+          'Revisa que estés frente al equipo correcto antes de anotar.' }));
+  }
   if (c.clase === 'punto') {
     return decir(el('p', { class: 'banda warn', text:
       'Ese es el código del punto, no el del medidor. El del medidor va pegado en el instrumento y empieza por CM-E-.' }));
@@ -9706,6 +9715,28 @@ function hacerCopiable(nodo, hacerLienzo, nombre, alternativa = null) {
 const etiquetaCopiable = e => hacerCopiable(dibujarEtiqueta(e), () => lienzoEtiqueta(e), e.datos ? e.titulo : e.codigo,
   () => lienzoQR(e.codigo, 560));
 
+/* ---------------- etiqueta de un generador ----------------
+   El generador es a la vez el punto y el instrumento: su código es el del punto (CM-P-…). */
+const generadorDe = puntoId => (S.catalogo.generadores || []).find(g => g.punto_id === puntoId) || null;
+const etiquetaDeGenerador = g => ({ codigo: codigoPunto(g.punto_id), titulo: genNombre(g), que: 'GENERADOR',
+  pie: [g.proveedor, g.modelo].filter(Boolean).join(' · ') || 'Punto de medición', clase: 'punto', carpeta: 'generadores' });
+function abrirEtiquetaGenerador(g) {
+  // La lista del parque no trae el punto: se busca en el catálogo.
+  const gen = g.punto_id ? g : (S.catalogo.generadores || []).find(x => x.id === g.id);
+  if (!gen?.punto_id) return toast('Este generador no tiene punto de Terreno. Ábrelo en Editar y guárdalo para crearlo.', true);
+  const etq = [etiquetaDeGenerador(gen)];
+  modal('Etiqueta de ' + genNombre(gen), el('div', {}, [
+    el('p', { class: 'ayuda', text: 'Se pega en el generador. Imprímela a 2,5 cm de lado o más y protégela con cinta transparente.' }),
+    el('p', { class: 'ayuda', text: 'Clic en la etiqueta para copiar su imagen. Mayús + clic copia solo el QR.' }),
+    el('div', { class: 'etiquetas vista-previa' }, etq.map(etiquetaCopiable)),
+    el('div', { class: 'fila', style: 'margin-top:14px' }, [
+      el('button', { class: 'btn primario', text: 'Imprimir', onclick: () => imprimirEtiquetas(etq) }),
+      el('button', { class: 'btn', text: 'Descargar como imágenes', onclick: e => descargarQR(etq, e.target) })
+    ]),
+    el('p', { class: 'ayuda', id: 'qr-paso' })
+  ]));
+}
+
 /* ---------------- hoja de etiquetas imprimible ---------------- */
 async function vistaEtiquetas(c) {
   const selGrupo = el('select', {}, [el('option', { value: '', text: 'Todos los grupos' }),
@@ -9733,6 +9764,10 @@ async function vistaEtiquetas(c) {
     lista = busq.lista;
     const etiquetas = [];
     for (const p of lista) {
+      // Un generador lleva UNA sola etiqueta: el medidor viene dentro del equipo. Sale
+      // con cualquier opción, también en "Solo los medidores".
+      const gen = generadorDe(p.id);
+      if (gen) { etiquetas.push(etiquetaDeGenerador(gen)); continue; }
       // La etiqueta del PUNTO no menciona al medidor: el medidor se cambia y la
       // etiqueta quedaría mintiendo pegada en la estructura durante años.
       if (cuales.value !== 'equipo')
@@ -9779,6 +9814,7 @@ async function vistaEtiquetas(c) {
     el('p', { class: 'ayuda', text:
       'Dos etiquetas por punto: una para la estructura (CM-P-…) y otra para el instrumento (CM-E-…). ' +
       'Se escanean por separado, así que si mañana cambian el medidor solo se reemplaza su etiqueta. ' +
+      'Los generadores llevan una sola, porque el medidor viene dentro del equipo. ' +
       'Imprímelas en papel adhesivo y protégelas con cinta transparente: en la pampa el sol borra la tinta.' }),
     el('div', { class: 'fila seccion' }, [
       el('label', { class: 'crece', text: 'Grupo' }, [selGrupo]),

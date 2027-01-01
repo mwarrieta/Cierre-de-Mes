@@ -1363,6 +1363,21 @@ async function eliminarCosa({ rpc, id, nombre, que, alTerminar, desactivar }) {
    muestra (importada, exportada, horas), saco UNA foto y dejo los avisos que
    correspondan. Antes había una pantalla por variable, y eso obligaba a una
    foto por número y a perder lo escrito al abrir un aviso. */
+/* El servidor guarda UNA lectura propia por variable y por día: si llega otra con la
+   misma fecha, reemplaza el valor de la primera aunque sea de otro mes. Por eso una toma
+   antigua lleva la fecha en que se leyó, y antes de enviarla se revisa que ese día no
+   tenga ya una lectura de otra toma. Devuelve el periodo con el que choca, o null. */
+async function chocaConOtraToma(variableIds, fechaDia, periodo) {
+  const { data, error } = await DB.conLimite(sb.from('lecturas').select('periodo')
+    .in('variable_id', variableIds).eq('fecha_dia', fechaDia).neq('periodo', periodo)
+    .eq('tomada_por', S.usuario.id).neq('estado', 'descartada').limit(1), 8000);
+  if (error) throw error;
+  return data && data.length ? String(data[0].periodo).slice(0, 10) : null;
+}
+const textoChoque = (fechaDia, otro) =>
+  `El ${fechaDia.split('-').reverse().join('-')} ya tiene la lectura de la toma de ${nombrePeriodo(otro)}. ` +
+  'Pon la fecha en que se leyó este dato, para no reemplazarla.';
+
 async function abrirCaptura(entrada) {
   // Acepta un punto o una variable (el escáner de QR entrega una variable).
   const punto = entrada.punto || entrada;
@@ -1371,6 +1386,23 @@ async function abrirCaptura(entrada) {
     .sort(ordenVariables);
   if (!vars.length) return toast('Este punto no tiene lecturas configuradas', true);
   const equipo = punto.equipo || {};
+
+  // Toma de un mes que ya pasó (dato de una planilla o un papel): no se leyó hoy.
+  const periodo = S.periodo;
+  const atrasada = periodo < primerDiaDelMes(new Date());
+  // "Anterior" es la última lectura ANTES de esta toma, no la más reciente del equipo.
+  let previas = S.ultimas;
+  if (atrasada) {
+    previas = [];
+    if (navigator.onLine) {
+      try {
+        const { data } = await DB.conLimite(sb.from('lecturas').select('variable_id, periodo, fecha_lectura, valor')
+          .in('variable_id', vars.map(x => x.id)).lt('periodo', periodo).eq('sin_dato', false)
+          .neq('estado', 'descartada').order('periodo', { ascending: false }).limit(200), 5000);
+        for (const l of data || []) if (!previas.some(x => x.variable_id === l.variable_id)) previas.push(l);
+      } catch { /* sin la anterior, la toma se puede cargar igual */ }
+    }
+  }
 
   let bandas = {};
   try { bandas = await DB.bandasCache(); } catch { /* sin bandas */ }
@@ -1473,7 +1505,7 @@ async function abrirCaptura(entrada) {
   // Cámara (lo normal en terreno) ancha; galería al lado, más chica. El texto de ayuda, abajo y en una línea.
   cajaFoto.append(
     el('div', { class: 'foto-botones' }, [btnCamara, btnGaleria]),
-    inputCamara, inputGaleria, galeriaFotos, pesoFoto, cajaSinFoto);
+    inputCamara, inputGaleria, galeriaFotos, pesoFoto, cajaSinFoto || '');
 
   /* ---- un bloque de campos por cada lectura del punto ---- */
   const campos = [];        // { v, doble, valor, mwh, kwh, banda, yaHay, valorActual() }
@@ -1481,7 +1513,7 @@ async function abrirCaptura(entrada) {
 
   for (const v of vars) {
     const doble = v.formato_lectura === 'doble_mwh_kwh';
-    const anterior = S.ultimas.find(u => u.variable_id === v.id);
+    const anterior = previas.find(u => u.variable_id === v.id);
     const yaHay = S.lecturas.find(l => l.variable_id === v.id);
     const u = UNIDAD[v.unidad_reporte] || v.unidad_reporte;
     const ud = UNIDAD[v.unidad_display] || v.unidad_display;
@@ -1565,6 +1597,12 @@ async function abrirCaptura(entrada) {
     // La potencia del momento (kW) no es un totalizador: no se compara con la anterior.
     if (/^potencia/i.test(c.v.nombre || '')) { b.hidden = true; return; }
     const alertas = [];
+    // kWh escritos en un campo de MWh: el valor queda mil veces más grande.
+    if (c.v.unidad_display === 'MWh' && c.v.unidad_reporte === 'kWh' && Number(c.anterior?.valor) > 0
+        && val > 100 * Number(c.anterior.valor)) {
+      alertas.push(['bad', `Este campo va en MWh y el valor queda en ${num(val)} kWh. ` +
+        'Si el número que copiaste está en kWh, divídelo por mil.']);
+    }
     if (c.anterior && val < Number(c.anterior.valor)) {
       alertas.push(['bad', `Esta lectura (${num(val)}) es MENOR que la anterior (${num(c.anterior.valor)}). ` +
         'Puede ser un reinicio del totalizador o un dígito de menos.']);
@@ -1688,17 +1726,32 @@ async function abrirCaptura(entrada) {
     obsEstadoGen = el('input', { type: 'text', placeholder: 'Nota del estado (opcional)' });
     zonaGen = el('div', { class: 'card estado-gen' }, [
       el('h3', { class: 'paso', style: 'margin-top:0', text: '3 · Estado del equipo' }),
-      el('p', { class: 'ayuda', text: `Hoy está como "${gen.estado || 'sin estado'}". Marca cómo lo ves ahora: ` +
-        'queda guardado con la fecha de esta toma y actualiza el estado del equipo.' }),
+      el('p', { class: 'ayuda', text: atrasada
+        ? `Marca cómo estaba el equipo en la toma de ${nombrePeriodo(periodo)}. Queda en la historia de ese mes.`
+        : `Hoy está como "${gen.estado || 'sin estado'}". Marca cómo lo ves ahora: ` +
+          'queda guardado con la fecha de esta toma y actualiza el estado del equipo.' }),
       el('label', { text: 'Estado' }, [selEstadoGen]),
       el('label', { text: 'Nota' }, [obsEstadoGen])
     ]);
   }
 
+  /* ---- fecha de una toma atrasada ---- */
+  const aDia = d => `${primerDiaDelMes(d).slice(0, 8)}${String(d.getDate()).padStart(2, '0')}`;
+  const [aP, mP] = periodo.split('-').map(Number);
+  const fechaMin = aDia(new Date(aP, mP - 1, -9));       // la toma se puede adelantar unos días
+  const fechaToma = atrasada && campos.some(c => !c.yaHay)
+    ? el('input', { type: 'date', value: periodo, min: fechaMin, max: aDia(new Date()) }) : null;
+  const zonaFecha = fechaToma ? el('div', { class: 'card' }, [
+    el('p', { class: 'banda warn', text: `Estás cargando una toma antigua: ${nombreCampana(periodo)}.` }),
+    el('label', { text: 'Fecha en que se leyó el medidor' }, [fechaToma]),
+    el('p', { class: 'ayuda', text: 'El consumo se calcula con esta fecha. Si no la sabes, deja el día 1.' })
+  ]) : null;
+
   const cuerpo = el('div', { class: 'captura' }, [
     punto.instruccion_lectura
       ? el('p', { class: 'banda acento', text: punto.instruccion_lectura })
       : null,
+    zonaFecha,
     el('h3', { class: 'paso', text: '1 · Foto' }),
     cajaFoto,
     zonaExistente,
@@ -1769,6 +1822,22 @@ async function abrirCaptura(entrada) {
       }
     }
 
+    let fechaLectura = new Date().toISOString();
+    if (fechaToma) {
+      const dia = fechaToma.value;
+      if (!dia || dia < fechaMin || dia > aDia(new Date()))
+        return toast('Revisa la fecha en que se leyó el medidor', true);
+      fechaLectura = new Date(dia + 'T12:00:00').toISOString();
+      if (nuevas.length && navigator.onLine) {
+        try {
+          const otro = await chocaConOtraToma(nuevas.map(x => x.variable_id), dia, periodo);
+          if (otro) return toast(textoChoque(dia, otro), true);
+        } catch (e) {
+          if (!DB.esErrorDeRed(e)) return toast(e.message || String(e), true);
+        }
+      }
+    }
+
     if (correcciones.length) {
       if (!navigator.onLine) return toast('Corregir una lectura ya guardada necesita señal.', true);
       for (const { c, fila } of correcciones) {
@@ -1791,7 +1860,7 @@ async function abrirCaptura(entrada) {
     // devuelve el id.
     const yaGuardada = campos.find(c => c.yaHay);
     if (nuevasFotos.length && !nuevas.length && yaGuardada) {
-      const datos = { lectura_id: yaGuardada.yaHay.id, periodo: S.periodo, variable_id: yaGuardada.v.id };
+      const datos = { lectura_id: yaGuardada.yaHay.id, periodo, variable_id: yaGuardada.v.id };
       // Cada foto que sube sale de la lista: si la segunda falla, al reintentar no se repite la primera.
       while (nuevasFotos.length) {
         const f = nuevasFotos[0];
@@ -1816,8 +1885,8 @@ async function abrirCaptura(entrada) {
       await DB.encolar({
         tipo: 'captura',
         punto_id: punto.id,
-        periodo: S.periodo,
-        fecha_lectura: new Date().toISOString(),
+        periodo,
+        fecha_lectura: fechaLectura,
         lecturas: nuevas,
         avisos: avisos.map(a => ({ categoria_id: a.categoria_id, descripcion: a.descripcion })),
         observacion: null,
@@ -3907,6 +3976,8 @@ async function verConsumo({ variable_id, mes }, ctx) {
         const yaEsta = delPeriodo(periodo)[0] || null;
         let idLect = yaEsta ? yaEsta.id : null;
         if (!yaEsta) {
+          const otro = await chocaConOtraToma([variable_id], fecha.value, periodo);
+          if (otro) throw new Error(textoChoque(fecha.value, otro));
           const r = await sb.rpc('guardar_captura', {
             p_punto_id: v.punto.id, p_periodo: periodo, p_fecha_lectura: iso,
             p_lecturas: [{ variable_id, valor_display: null, valor_mwh: null, valor_kwh: null,
@@ -7799,19 +7870,111 @@ async function vistaCierreCF(c) {
       campoF('f-puntos', 'Equipos', selectorMulti({ items: gens.map(g => ({ id: g.id, nombre: genNombre(g), sub: g.propiedad === 'Propio' ? 'propio' : g.proveedor || '' })),
         elegidos: F.equipos, todosTxt: 'Todos los equipos', ayudaTxt: 'Con uno solo, el gráfico es de ese equipo.',
         alAplicar: ids => { F.equipos = ids; pintarFiltros(); pintar(); } })),
-      campoF('f-tabla', 'Tabla', segF([['resumen', 'Resumen'], ['mensual', 'Mes a mes']], F.tabla, k => { F.tabla = k; pintarFiltros(); pintar(); }))
+      campoF('f-tabla', 'Tabla', segF([['resumen', 'Resumen'], ['mensual', 'Mes a mes'], ['detalle', 'Totalizadores']], F.tabla, k => { F.tabla = k; pintarFiltros(); pintar(); }))
     ]));
   }
 
+  let pedido = 0;
   async function cargar() {
+    const n = ++pedido;
     zona.replaceChildren(el('p', { class: 'cargando', text: 'Calculando…' }));
     const [d0, h0] = limitesCF();
     const meses = listaMeses(d0, h0);
     let d;
     try { d = await datosGeneradores(meses); }
     catch (e) { return zona.replaceChildren(el('p', { class: 'error', text: e.message || String(e) })); }
-    datos = { meses, d };
+    // Lo que acompaña a cada registro: validaciones, avisos abiertos, rango habitual y fotos.
+    const puntoDe = new Map(d.gens.flatMap(g => Object.values(d.idsDe[g.id] || {}).filter(Boolean).map(v => [v.id, g.punto_id])));
+    const conFoto = new Set(d.lects.filter(l => l.fotos?.length).map(l => puntoDe.get(l.variable_id) + '|' + l.periodo));
+    const revisiones = new Map();
+    let avisos = [], bandas = {};
+    const ids = [...puntoDe.keys()];
+    const [rv, av, bd] = await Promise.allSettled([
+      traerTodo(() => sb.from('revisiones_consumo').select('*').in('variable_id', ids.length ? ids : [0])
+        .gte('mes', d0).lte('mes', h0).order('id')),
+      sb.from('avisos').select('id, punto_id, descripcion, severidad, abierto_en, categoria:catalogo_avisos(categoria)')
+        .neq('estado', 'resuelto').in('punto_id', [...new Set(puntoDe.values())]),
+      DB.bandasCache()]);
+    if (rv.status === 'fulfilled') for (const x of rv.value) revisiones.set(x.variable_id + '|' + x.mes, x);
+    else toast('No se pudieron traer las validaciones: ' + (rv.reason?.message || rv.reason), true);
+    if (av.status === 'fulfilled') avisos = av.value.data || [];
+    if (bd.status === 'fulfilled') bandas = bd.value || {};
+    if (n !== pedido) return;        // mientras tanto se pidió otro periodo
+    datos = { meses, d, ctx: { filas: d.cons, avisos, bandas, revisiones, conFoto, alCambiar: cargar, repintar: () => pintar() } };
     pintar();
+  }
+
+  /* Un valor de la tabla que abre la ficha del registro (la misma de Consumos e informes):
+     ahí se ve la foto, se corrige, se valida o se carga la lectura que falta. */
+  function celdaReg(x, k, mes, texto, { juzgar = false, fuerte = false } = {}) {
+    const { d, ctx } = datos;
+    const v = (d.idsDe[x.g.id] || {})[k];
+    const f = v && d.cons.find(y => y.variable_id === v.id && y.mes === mes);
+    // Sin la variable en el catálogo (equipo dado de baja) la ficha solo abre si hay consumo.
+    if (!v || (!f && !S.catalogo.variables.some(y => y.id === v.id))) return texto;
+    const rev = ctx.revisiones.get(v.id + '|' + mes);
+    const j = juzgar && f ? juzgarConsumo(f, ctx.bandas) : null;
+    const nc = texto === 'n/c';
+    return el('button', { type: 'button',
+      class: 'celda-cons' + (rev ? ' rev' : j ? ' ' + j.nivel : '') + (nc ? ' falta nc' : texto === 's/d' ? (rev ? ' falta' : ' falta pend') : ''),
+      title: rev ? `${({ corregido: 'Corregido', desestimado: 'Desestimado', validado: 'Validado' })[rev.tipo] || rev.tipo}: ${rev.motivo || ''}`
+        : j ? j.texto : texto === 's/d' ? 'Falta este dato: toca para cargarlo' : 'Ver, corregir o validar',
+      onclick: () => verConsumo({ variable_id: v.id, mes }, ctx)
+    }, [el(fuerte ? 'b' : 'span', { text: texto }),
+        rev ? el('span', { class: 'marca-rev', text: ' ✓' }) : null,
+        ctx.conFoto.has(x.g.punto_id + '|' + mesSiguiente(mes))
+          ? el('span', { class: 'ico-foto', title: 'Tiene registro fotográfico', html: ICONO_FOTO }) : null]);
+  }
+
+  // Por equipo y mes: el totalizador de cierre y lo generado, las horas y la potencia.
+  function tablaTotalizadores(grupos, meses, nombreCelda) {
+    const varios = new Set(meses.map(m => m.slice(0, 4))).size > 1;
+    const cabMes = m => nombrePeriodo(m).split(' ')[0].slice(0, 3) + (varios ? '-' + m.slice(2, 4) : '');
+    const FILAS = [
+      { t: 'Totalizador kWh', k: 'kwh', dato: 'kwhAcum' },
+      { t: 'Generado kWh', k: 'kwh', dato: 'kwhMes', cons: true },
+      { t: 'Horómetro', k: 'horas', dato: 'horAcum' },
+      { t: 'Horas del mes', k: 'horas', dato: 'horasMes', cons: true },
+      { t: 'Potencia kW', k: 'kw', dato: 'kw' }];
+    const tb = el('tbody');
+    for (const [nombre, arr] of grupos) {
+      tb.append(el('tr', { class: 'fila-grupo' }, [
+        el('td', { colspan: String(meses.length + 3) }, [el('span', { text: `${nombre} · ${arr.length}` })])]));
+      arr.forEach((x, i) => FILAS.forEach((fila, n) => {
+        const suma = fila.cons && x.por.some(p => p.r[fila.dato] != null)
+          ? num(x.por.reduce((a, p) => a + (p.r[fila.dato] || 0), 0)) : '';
+        tb.append(el('tr', { class: 'd-fila-tr' + (i % 2 ? '' : ' gris') + (fila.cons ? ' d-cons' : '') + (n === FILAS.length - 1 ? ' fin' : '') }, [
+          el('td', { class: 'd-punto' }, n === 0 ? [nombreCelda(x)] : []),
+          el('td', { class: 'd-fila', text: fila.t }),
+          ...x.por.map(p => {
+            const val = p.r[fila.dato];
+            const c = celdaReg(x, fila.k, p.m, val != null ? num(val) : p.r.vacio, { juzgar: !!fila.cons });
+            return el('td', { class: 'num' + (fila.cons ? '' : ' d-tot') }, [c]);
+          }),
+          el('td', { class: 'num', text: suma })]));
+      }));
+    }
+    return el('div', { class: 'tabla-caja tabla-detalle' }, [el('table', {}, [
+      el('thead', {}, [el('tr', {}, [el('th', { class: 'd-punto', text: 'Equipo' }), el('th', { text: 'Dato' }),
+        ...meses.map(m => el('th', { class: 'num', text: cabMes(m) })), el('th', { class: 'num', text: 'Total' })])]), tb])]);
+  }
+
+  // Cuántos registros del periodo ya se revisaron y cuántos meses tienen foto.
+  function resumenRevision(filas) {
+    const { d, ctx } = datos;
+    let reg = 0, val = 0, otros = 0, tomas = 0, fotos = 0;
+    for (const x of filas) for (const p of x.por) {
+      if (p.r.toma) { tomas++; if (ctx.conFoto.has(x.g.punto_id + '|' + mesSiguiente(p.m))) fotos++; }
+      for (const v of Object.values(d.idsDe[x.g.id] || {})) {
+        if (!v || !d.cons.some(y => y.variable_id === v.id && y.mes === p.m)) continue;
+        reg++;
+        const t = ctx.revisiones.get(v.id + '|' + p.m)?.tipo;
+        if (t === 'validado') val++; else if (t) otros++;
+      }
+    }
+    return el('p', { class: 'ayuda pista-rep', text:
+      `Validados ${val} de ${reg} registros` + (otros ? ` (y ${otros} corregidos o desestimados)` : '') +
+      ` · con foto ${fotos} de ${tomas} tomas. Toca un valor para ver su foto, corregirlo, validarlo o cargar el que falta.` });
   }
 
   function pintar() {
@@ -7849,7 +8012,9 @@ async function vistaCierreCF(c) {
       !uno ? el('button', { class: 'btn-texto chico', title: 'Analizar solo este equipo', text: 'analizar', onclick: () => { F.equipos = [x.g.id]; pintarFiltros(); pintar(); } }) : null]);
     const pillF = v => v != null ? el('span', { class: 'pill ' + (v > 85 ? 'warn' : v < 30 ? 'neutro' : 'ok'), text: num(v) + '%' }) : '—';
     let tablaEl;
-    if (F.tabla === 'mensual' && !unMes) {
+    if (F.tabla === 'detalle') {
+      tablaEl = tablaTotalizadores(grupos, meses, nombreCelda);
+    } else if (F.tabla === 'mensual' && !unMes) {
       const mt = F.metricaTabla, M = METRICAS_GEN[mt];
       const fmt = v => v == null ? '—' : mt === 'factor' ? num(v) + '%' : num(v, M.dec);
       const cab = ['Equipo', 'Pot. kW', ...meses.map(m => nombrePeriodo(m).split(' ')[0].slice(0, 3) + (new Set(meses.map(x => x.slice(0, 4))).size > 1 ? '-' + m.slice(2, 4) : '')),
@@ -7867,10 +8032,11 @@ async function vistaCierreCF(c) {
         ? ['Equipo', 'Marca', 'Pot. kW', 'kW toma', 'kWh acum.', 'kWh mes', 'Horómetro', 'Horas mes', 'Factor carga', 'Litros', 'L/kWh', 'Estado', 'Ubicación']
         : ['Equipo', 'Marca', 'Pot. kW', 'kWh', 'Horas', 'Factor carga', 'Litros', 'L/kWh', 'Meses con dato', 'Estado', 'Ubicación'];
       const fila = x => unMes ? [nombreCelda(x), x.g.proveedor || '—', num(x.g.potencia_nominal_kw),
-          x.ultimo.kw != null ? num(x.ultimo.kw) : x.ultimo.vacio,
-          x.ultimo.kwhAcum != null ? num(x.ultimo.kwhAcum) : (x.ultimo.vacio === 'n/c' ? 'n/c' : x.g.activo ? el('span', { class: 'pill warn', text: 'sin toma' }) : 's/d'),
-          x.tot.kwh != null ? el('b', { text: num(x.tot.kwh) }) : x.ultimo.vacio,
-          x.ultimo.horAcum != null ? num(x.ultimo.horAcum) : x.ultimo.vacio, x.tot.horas != null ? num(x.tot.horas) : x.ultimo.vacio,
+          celdaReg(x, 'kw', meses[0], x.ultimo.kw != null ? num(x.ultimo.kw) : x.ultimo.vacio),
+          x.ultimo.kwhAcum != null ? celdaReg(x, 'kwh', meses[0], num(x.ultimo.kwhAcum)) : (x.ultimo.vacio === 'n/c' ? 'n/c' : x.g.activo ? el('span', { class: 'pill warn', text: 'sin toma' }) : 's/d'),
+          celdaReg(x, 'kwh', meses[0], x.tot.kwh != null ? num(x.tot.kwh) : x.ultimo.vacio, { juzgar: true, fuerte: true }),
+          celdaReg(x, 'horas', meses[0], x.ultimo.horAcum != null ? num(x.ultimo.horAcum) : x.ultimo.vacio),
+          celdaReg(x, 'horas', meses[0], x.tot.horas != null ? num(x.tot.horas) : x.ultimo.vacio, { juzgar: true }),
           pillF(x.tot.factor), x.tot.litros != null ? num(x.tot.litros) : '—', x.tot.lkwh != null ? num(x.tot.lkwh, 3) : '—',
           pillEstadoGen(x.g.estado), x.g.ubicacion || '—']
         : [nombreCelda(x), x.g.proveedor || '—', num(x.g.potencia_nominal_kw),
@@ -7886,7 +8052,8 @@ async function vistaCierreCF(c) {
       tablaEl = tablaInforme(cab, grupos.map(([n, arr]) => ({ nombre: n, filas: [...arr.map(fila), sub(arr)] })),
         cab.map((_, i) => i === 0 ? 'c-punto c-ancha' : nums.includes(i) ? 'num c-mes' : ''));
     }
-    poner(zona, kpis, panel, filas.length ? tablaEl : el('p', { class: 'vacio', text: 'No hay equipos con esos filtros.' }),
+    poner(zona, kpis, F.tabla === 'detalle' ? null : panel, filas.length && (unMes || F.tabla === 'detalle') ? resumenRevision(filas) : null, filas.length ? tablaEl : el('p', { class: 'vacio', text: 'No hay equipos con esos filtros.' }),
+      F.tabla === 'detalle' ? panel : null,      // en Totalizadores la tabla va primero
       el('p', { class: 'ayuda', text: 'kWh y horas de un mes salen de la toma del día 1 del mes siguiente. Factor de carga = kW medio sobre la potencia nominal. ' +
         'L/kWh solo con los meses que tienen cargas de combustible. Toca un equipo para ver su ficha.' }));
   }
@@ -8423,13 +8590,14 @@ async function datosGeneradores(meses) {
   const ids = (vars || []).map(v => v.id);
   const tomas = meses.map(mesSiguiente);
   const [cons, lects, recs] = await Promise.all([
-    sb.from('v_consumos').select('variable_id, mes, consumo, completo').in('variable_id', ids.length ? ids : [0]).in('mes', meses),
-    sb.from('lecturas').select('variable_id, periodo, valor, valor_display, valor_mwh, valor_kwh, fecha_lectura, sin_dato, es_reset, tomada_por, origen, observacion')
-      .in('variable_id', ids.length ? ids : [0]).in('periodo', tomas).neq('estado', 'descartada'),
+    traerTodo(() => sb.from('v_consumos').select('*')
+      .in('variable_id', ids.length ? ids : [0]).in('mes', meses).order('variable_id').order('mes')),
+    traerTodo(() => sb.from('lecturas').select('id, variable_id, periodo, valor, valor_display, valor_mwh, valor_kwh, fecha_lectura, sin_dato, es_reset, tomada_por, origen, observacion, fotos(id)')
+      .in('variable_id', ids.length ? ids : [0]).in('periodo', tomas).neq('estado', 'descartada').order('id')),
     sb.from('v_recargas').select('generador_id, periodo, litros').in('periodo', meses).eq('anulada', false)
   ]);
-  for (const r of [cons, lects, recs]) if (r.error) throw r.error;
-  return { gens, idsDe, cons: cons.data || [], lects: lects.data || [], recs: recs.data || [] };
+  if (recs.error) throw recs.error;
+  return { gens, idsDe, cons, lects, recs: recs.data || [] };
 }
 
 // Lo de un generador en un mes de consumo (la toma que lo cierra es la del mes siguiente).
